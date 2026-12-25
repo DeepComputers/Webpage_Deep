@@ -163,7 +163,10 @@ def sync_to_cloudflare_worker(tunnel_url: str, state: dict):
 
 
 def sync_to_vercel_and_git(tunnel_url: str):
-    """Update vercel.json rewrite target and sync to GitHub so permanent Vercel domain stays active."""
+    """Update vercel.json rewrite target and sync to GitHub (opt-in via AUTO_SYNC_VERCEL_GIT=1)."""
+    if os.environ.get("AUTO_SYNC_VERCEL_GIT", "").strip() != "1":
+        return
+
     def _worker():
         # Update vercel.json in BASE_DIR and D:\Deep Computers
         for target_dir in [BASE_DIR, Path("D:/Deep Computers")]:

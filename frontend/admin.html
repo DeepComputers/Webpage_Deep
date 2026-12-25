@@ -18,7 +18,8 @@
   <link rel="icon" type="image/png" sizes="192x192" href="/assets/icon-192.png">
   <link rel="stylesheet" href="/assets/styles.css?v=29">
   <link rel="stylesheet" href="/assets/admin.css?v=31">
-  <script type="module" src="/assets/admin.js?v=31" defer></script>
+  <script type="module" src="/assets/admin.js?v=32" defer></script>
+  <script type="module" src="/assets/admin-extras.js?v=1" defer></script>
 </head>
 <body class="admin-body">
   <!-- Top Navigation -->
@@ -33,9 +34,13 @@
       </div>
 
       <nav class="admin-nav-links">
-        <button id="btn-show-qr" class="btn-action edit" type="button" style="padding: 8px 14px; font-weight: 600; border-radius: 8px; font-size: 0.85rem;" onclick="window.adminApp.openQRModal()">📱 Shop QR Code</button>
-        <a href="/" class="admin-nav-link" target="_blank" rel="noopener noreferrer">View Public Site ↗</a>
-        <a href="/catalog.html" class="admin-nav-link" target="_blank" rel="noopener noreferrer">View Catalog ↗</a>
+        <span id="admin-sync-pill" class="admin-sync-pill" title="Real-time sync with live storefront">
+          <span class="sync-dot"></span>
+          <span id="admin-sync-text">Live Sync Ready</span>
+        </span>
+        <button id="btn-show-qr" class="btn-action edit" type="button" style="padding: 8px 14px; font-weight: 600; border-radius: 8px; font-size: 0.85rem;" onclick="window.adminApp.openQRModal()">📱 Shop QR</button>
+        <a href="/" class="admin-nav-link" target="_blank" rel="noopener noreferrer">Live Store ↗</a>
+        <a href="/catalog.html" class="admin-nav-link" target="_blank" rel="noopener noreferrer">Catalog ↗</a>
         <div id="admin-user-pill" class="admin-user-pill" hidden>
           <span id="admin-user-email"></span>
           <button id="btn-signout" type="button" class="btn-signout">Sign Out</button>
@@ -114,6 +119,13 @@
             <strong id="kpi-inquiries" class="kpi-val">0</strong>
           </div>
         </div>
+        <div class="admin-kpi-card">
+          <div class="kpi-icon" style="background:#dcfce7;color:#15803d;">👥</div>
+          <div class="kpi-info">
+            <span class="kpi-label">Active Users (5m)</span>
+            <strong id="kpi-active-users" class="kpi-val">0</strong>
+          </div>
+        </div>
       </div>
 
       <!-- Navigation Tabs -->
@@ -122,13 +134,28 @@
           📦 Products (<span id="count-products">0</span>)
         </button>
         <button id="tab-btn-ondemand" class="tab-btn" type="button" data-tab="ondemand">
-          💬 On-Demand Inquiries (<span id="count-ondemand">0</span>)
+          💬 Inquiries (<span id="count-ondemand">0</span>)
+        </button>
+        <button id="tab-btn-onorder-catalog" class="tab-btn" type="button" data-tab="onorder-catalog">
+          ⚡ On-Demand Catalog (<span id="count-onorder-catalog">0</span>)
         </button>
         <button id="tab-btn-certificates" class="tab-btn" type="button" data-tab="certificates">
           🏅 Certificates (<span id="count-certificates">0</span>)
         </button>
         <button id="tab-btn-brands" class="tab-btn" type="button" data-tab="brands">
           🏷️ Brands (<span id="count-brands">0</span>)
+        </button>
+        <button id="tab-btn-storefront" class="tab-btn" type="button" data-tab="storefront">
+          🎛️ Live Storefront
+        </button>
+        <button id="tab-btn-activity" class="tab-btn" type="button" data-tab="activity">
+          👥 Users &amp; Activity (<span id="count-active-users">0</span>)
+        </button>
+        <button id="tab-btn-repairs" class="tab-btn" type="button" data-tab="repairs">
+          🔧 Repair Tickets (<span id="count-repairs">0</span>)
+        </button>
+        <button id="tab-btn-audit" class="tab-btn" type="button" data-tab="audit">
+          📋 Audit Log
         </button>
       </div>
 
@@ -169,7 +196,10 @@
               <option value="new_arrival">🆕 New Arrivals</option>
             </select>
           </div>
-          <div style="display: flex; gap: 8px;">
+          <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+            <input id="csv-file-input" type="file" accept=".csv" hidden>
+            <button id="btn-export-csv" class="btn-action edit" type="button" style="padding: 10px 14px; font-weight: 600; border-radius: 8px;">📤 Export CSV</button>
+            <button id="btn-import-csv" class="btn-action edit" type="button" style="padding: 10px 14px; font-weight: 600; border-radius: 8px;">📥 Import CSV</button>
             <button id="btn-refresh-products" class="btn-action edit" type="button" style="padding: 10px 14px; font-weight: 600; border-radius: 8px;" onclick="window.adminApp.loadProducts()">⟳ Refresh</button>
             <button id="btn-add-product" class="button button-primary" type="button">+ Add New Product</button>
           </div>
@@ -289,6 +319,283 @@
             </thead>
             <tbody id="ondemand-tbody">
               <tr><td colspan="9" class="text-center py-4">Loading inquiries...</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- TAB 5: ON-DEMAND CATALOG (Live Homepage & /onorder.html) -->
+      <div id="tab-content-onorder-catalog" class="tab-content">
+        <div class="panel-header">
+          <div>
+            <h3>On-Demand Sourcing Catalog (24–48 Hours)</h3>
+            <p class="panel-sub">Featured items appear directly on the Live Homepage &amp; On-Demand page.</p>
+          </div>
+          <button id="btn-add-onorder-prod" class="button button-primary" type="button">+ Add On-Demand Model</button>
+        </div>
+
+        <div class="table-container">
+          <table class="admin-table">
+            <thead>
+              <tr>
+                <th>Model</th>
+                <th>Brand</th>
+                <th>Category</th>
+                <th>ETA</th>
+                <th>Homepage Featured</th>
+                <th>Actions</th>
+              </tr>
+            </thead>
+            <tbody id="onorder-catalog-tbody">
+              <tr><td colspan="6" class="text-center py-4">Loading on-demand catalog...</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- TAB 6: LIVE STOREFRONT FACILITY CONTROLS -->
+      <div id="tab-content-storefront" class="tab-content">
+        <div class="panel-header">
+          <div>
+            <h3>Live Storefront &amp; Facility Controls</h3>
+            <p class="panel-sub">Customize the live main page facilities, store status, hero message, and support lines in real time.</p>
+          </div>
+          <a href="/" target="_blank" rel="noopener noreferrer" class="btn-action edit" style="padding: 9px 14px; font-weight: 600; border-radius: 8px; text-decoration: none;">Open Live Page ↗</a>
+        </div>
+
+        <form id="form-storefront-settings" class="storefront-settings-card">
+          <div class="settings-grid">
+            <div class="settings-block">
+              <h4>Store Status &amp; Hours</h4>
+              <div class="form-group">
+                <label for="set-store-status">Live Status Indicator</label>
+                <select id="set-store-status" class="form-control">
+                  <option value="open">🟢 Store Open</option>
+                  <option value="friday_half">🟡 Friday Half-Day (Closes 12 PM)</option>
+                  <option value="closed">🔴 Store Closed</option>
+                </select>
+              </div>
+              <div class="form-group">
+                <label for="set-store-hours">Store Hours Text</label>
+                <input type="text" id="set-store-hours" class="form-control" placeholder="Mon–Sun: 10 AM–8 PM (Fri: Closes 12 PM)">
+              </div>
+              <div class="form-group">
+                <label for="set-announcement">Top Facility Announcement</label>
+                <input type="text" id="set-announcement" class="form-control" placeholder="100% Genuine Warranty · 0% Bajaj Finserv EMI · 30-Min Express Lab">
+              </div>
+            </div>
+
+            <div class="settings-block">
+              <h4>Main Page Hero Content</h4>
+              <div class="form-group">
+                <label for="set-hero-badge">Hero Pill Badge</label>
+                <input type="text" id="set-hero-badge" class="form-control" placeholder="AUTHORIZED PARTNER · SINCE 1999 · RAMNAGAR">
+              </div>
+              <div class="form-group">
+                <label for="set-hero-title">Hero Headline</label>
+                <input type="text" id="set-hero-title" class="form-control" placeholder="Technology, Simplified.">
+              </div>
+              <div class="form-group">
+                <label for="set-hero-subtitle">Hero Subtitle</label>
+                <textarea id="set-hero-subtitle" class="form-control" rows="2" placeholder="Laptops, smart CCTV, audio & chip-level repairs..."></textarea>
+              </div>
+            </div>
+
+            <div class="settings-block">
+              <h4>Facility Visibility Toggles</h4>
+              <label class="facility-toggle-row">
+                <input type="checkbox" id="set-bajaj-enabled" checked>
+                <span><strong>0% Bajaj Finserv EMI</strong> (Show EMI banner &amp; facility card)</span>
+              </label>
+              <label class="facility-toggle-row">
+                <input type="checkbox" id="set-onorder-enabled" checked>
+                <span><strong>On-Demand Sourcing</strong> (Show 24–48h showcase on homepage)</span>
+              </label>
+              <label class="facility-toggle-row">
+                <input type="checkbox" id="set-services-enabled" checked>
+                <span><strong>Technical Repair Lab</strong> (Show repair facility card)</span>
+              </label>
+            </div>
+
+            <div class="settings-block">
+              <h4>WhatsApp Support Lines</h4>
+              <div class="form-group">
+                <label for="set-wa-primary">Primary WhatsApp Number</label>
+                <input type="text" id="set-wa-primary" class="form-control" placeholder="9927079209">
+              </div>
+              <div class="form-group">
+                <label for="set-wa-secondary">Secondary WhatsApp Number</label>
+                <input type="text" id="set-wa-secondary" class="form-control" placeholder="8218762210">
+              </div>
+              <div class="form-group">
+                <label for="set-wa-tertiary">Third WhatsApp Number</label>
+                <input type="text" id="set-wa-tertiary" class="form-control" placeholder="9837022521">
+              </div>
+            </div>
+          </div>
+
+          <div class="settings-actions">
+            <button type="submit" class="button button-primary">Save &amp; Sync to Live Page</button>
+          </div>
+        </form>
+      </div>
+
+      <!-- TAB 7: USERS & LIVE ACTIVITY -->
+      <div id="tab-content-activity" class="tab-content">
+        <div class="panel-header">
+          <div>
+            <h3>Live Visitors &amp; Store Activity</h3>
+            <p class="panel-sub">Real-time view of active storefront visitors, page views, and product interactions.</p>
+          </div>
+          <div style="display: flex; gap: 8px;">
+            <button id="btn-refresh-activity" class="btn-action edit" type="button" style="padding: 9px 14px; font-weight: 600; border-radius: 8px;" onclick="window.adminApp.loadActivity()">⟳ Refresh</button>
+            <button id="btn-clear-activity" class="btn-action delete" type="button" style="padding: 9px 14px; font-weight: 600; border-radius: 8px;" onclick="window.adminApp.clearActivity()">Clear Log</button>
+          </div>
+        </div>
+
+        <div class="activity-summary-row">
+          <div class="activity-stat-box">
+            <span>Active Now (Last 5 min)</span>
+            <strong id="act-active-5m">0</strong>
+          </div>
+          <div class="activity-stat-box">
+            <span>Unique Visitors Today</span>
+            <strong id="act-visitors-today">0</strong>
+          </div>
+          <div class="activity-stat-box">
+            <span>Page Views Today</span>
+            <strong id="act-views-today">0</strong>
+          </div>
+        </div>
+
+        <div class="activity-split-grid">
+          <div>
+            <h4 class="activity-section-title">Recent Visitors / Sessions</h4>
+            <div class="table-container">
+              <table class="admin-table">
+                <thead>
+                  <tr>
+                    <th>Visitor ID</th>
+                    <th>Device &amp; Browser</th>
+                    <th>Last Page</th>
+                    <th>Hits</th>
+                    <th>Last Seen</th>
+                  </tr>
+                </thead>
+                <tbody id="activity-users-tbody">
+                  <tr><td colspan="5" class="text-center py-4">Loading visitors...</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <div>
+            <h4 class="activity-section-title">Recent Activity Feed</h4>
+            <div class="table-container">
+              <table class="admin-table">
+                <thead>
+                  <tr>
+                    <th>Event</th>
+                    <th>Page</th>
+                    <th>Detail</th>
+                    <th>Visitor</th>
+                    <th>Time</th>
+                  </tr>
+                </thead>
+                <tbody id="activity-events-tbody">
+                  <tr><td colspan="5" class="text-center py-4">Loading activity...</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- TAB: REPAIR TICKETS -->
+      <div id="tab-content-repairs" class="tab-content">
+        <div class="panel-header">
+          <div>
+            <h3>🔧 Repair &amp; Service Job Tickets</h3>
+            <p class="panel-sub">Create repair tickets, update status, and send 1-click WhatsApp updates to customers.</p>
+          </div>
+          <button id="btn-refresh-repairs" class="btn-action edit" type="button" style="padding: 9px 14px; font-weight: 600; border-radius: 8px;">⟳ Refresh</button>
+        </div>
+
+        <form id="form-new-repair" style="background:#fff;border:1px solid var(--admin-border);border-radius:12px;padding:16px;margin-bottom:18px;display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px;align-items:end;">
+          <div>
+            <label style="font-size:12px;font-weight:700;display:block;margin-bottom:4px;">Customer Name *</label>
+            <input id="rep-cust-name" type="text" class="form-control" required placeholder="e.g. Rahul Sharma">
+          </div>
+          <div>
+            <label style="font-size:12px;font-weight:700;display:block;margin-bottom:4px;">Phone *</label>
+            <input id="rep-cust-phone" type="text" class="form-control" required placeholder="10-digit mobile">
+          </div>
+          <div>
+            <label style="font-size:12px;font-weight:700;display:block;margin-bottom:4px;">Device Type</label>
+            <select id="rep-device-type" class="form-control select-control">
+              <option value="Laptop">Laptop</option>
+              <option value="Desktop">Desktop</option>
+              <option value="Printer">Printer</option>
+              <option value="CCTV">CCTV / DVR</option>
+              <option value="Other">Other</option>
+            </select>
+          </div>
+          <div>
+            <label style="font-size:12px;font-weight:700;display:block;margin-bottom:4px;">Model</label>
+            <input id="rep-device-model" type="text" class="form-control" placeholder="e.g. HP Pavilion 15">
+          </div>
+          <div>
+            <label style="font-size:12px;font-weight:700;display:block;margin-bottom:4px;">Issue</label>
+            <input id="rep-issue" type="text" class="form-control" placeholder="e.g. No display / SSD upgrade">
+          </div>
+          <div>
+            <label style="font-size:12px;font-weight:700;display:block;margin-bottom:4px;">Est. Cost (₹)</label>
+            <input id="rep-cost" type="number" class="form-control" placeholder="1500">
+          </div>
+          <button type="submit" class="button button-primary" style="height:40px;">+ Create Ticket</button>
+        </form>
+
+        <div class="table-container">
+          <table class="admin-table">
+            <thead>
+              <tr>
+                <th>Ticket ID</th>
+                <th>Customer</th>
+                <th>Device &amp; Issue</th>
+                <th>Est. Cost</th>
+                <th>Status</th>
+                <th>Actions</th>
+              </tr>
+            </thead>
+            <tbody id="repairs-tbody">
+              <tr><td colspan="6" class="text-center py-4">Click tab or Refresh to load repair tickets...</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- TAB: AUDIT LOG -->
+      <div id="tab-content-audit" class="tab-content">
+        <div class="panel-header">
+          <div>
+            <h3>📋 Admin Audit Log</h3>
+            <p class="panel-sub">Tracks product edits, stock toggles, CSV imports, repair updates, and settings changes.</p>
+          </div>
+          <button id="btn-refresh-audit" class="btn-action edit" type="button" style="padding: 9px 14px; font-weight: 600; border-radius: 8px;">⟳ Refresh</button>
+        </div>
+        <div class="table-container">
+          <table class="admin-table">
+            <thead>
+              <tr>
+                <th>Time</th>
+                <th>Admin</th>
+                <th>Action</th>
+                <th>Entity</th>
+                <th>Summary</th>
+              </tr>
+            </thead>
+            <tbody id="audit-tbody">
+              <tr><td colspan="5" class="text-center py-4">Click tab or Refresh to load audit log...</td></tr>
             </tbody>
           </table>
         </div>
@@ -609,6 +916,63 @@
         <div class="modal-actions">
           <button type="button" class="button button-light" data-close="modal-brand">Cancel</button>
           <button type="submit" class="button button-primary">Save Brand</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- ON-DEMAND CATALOG MODAL -->
+  <div id="modal-onorder-prod" class="modal-backdrop" hidden>
+    <div class="modal-box">
+      <div class="modal-header">
+        <h3 id="modal-onorder-prod-title">Add On-Demand Model</h3>
+        <button type="button" class="modal-close" data-close="modal-onorder-prod">&times;</button>
+      </div>
+      <form id="form-onorder-prod" class="modal-form" novalidate>
+        <input type="hidden" id="oo-id">
+        <div class="form-row-2">
+          <div class="form-group">
+            <label for="oo-name">Model Name *</label>
+            <input type="text" id="oo-name" class="form-control" required placeholder="e.g. Dell Inspiron 15 3530">
+          </div>
+          <div class="form-group">
+            <label for="oo-brand">Brand *</label>
+            <input type="text" id="oo-brand" class="form-control" required placeholder="e.g. Dell, HP, Apple">
+          </div>
+        </div>
+        <div class="form-row-2">
+          <div class="form-group">
+            <label for="oo-category">Category *</label>
+            <input type="text" id="oo-category" class="form-control" required placeholder="e.g. Laptops, CCTV, Printers">
+          </div>
+          <div class="form-group">
+            <label for="oo-eta">Estimated ETA</label>
+            <input type="text" id="oo-eta" class="form-control" value="24-48 Hours" placeholder="24-48 Hours">
+          </div>
+        </div>
+        <div class="form-group">
+          <label for="oo-image">Image URL</label>
+          <input type="text" id="oo-image" class="form-control" placeholder="/assets/uploads/onorder/... or https://...">
+        </div>
+        <div class="form-group">
+          <label for="oo-specs">Key Specs *</label>
+          <textarea id="oo-specs" class="form-control" rows="2" required placeholder="13th Gen i5 · 16GB RAM · 512GB NVMe SSD..."></textarea>
+        </div>
+        <div class="form-row-2">
+          <div class="form-group">
+            <label for="oo-order">Display Order</label>
+            <input type="number" id="oo-order" class="form-control" value="0">
+          </div>
+          <div class="form-group checkbox-group">
+            <label class="custom-checkbox">
+              <input type="checkbox" id="oo-featured" checked>
+              <span>Feature on Live Homepage</span>
+            </label>
+          </div>
+        </div>
+        <div class="modal-actions">
+          <button type="button" class="button button-light" data-close="modal-onorder-prod">Cancel</button>
+          <button type="submit" class="button button-primary">Save On-Demand Model</button>
         </div>
       </form>
     </div>

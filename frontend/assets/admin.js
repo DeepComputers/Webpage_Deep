@@ -147,7 +147,39 @@ async function authFetch(url, options = {}) {
       throw new Error("Unauthorized");
     }
   }
+
+  const method = (options.method || "GET").toUpperCase();
+  if (response.ok && ["POST", "PUT", "PATCH", "DELETE"].includes(method) && !url.includes("/api/upload")) {
+    let target = "all";
+    if (url.includes("/products") && !url.includes("/onorder/")) target = "products";
+    else if (url.includes("/brands")) target = "brands";
+    else if (url.includes("/certificates")) target = "certificates";
+    else if (url.includes("/onorder/")) target = "onorder";
+    else if (url.includes("/settings")) target = "settings";
+    notifyLiveStorefront(target);
+  }
   return response;
+}
+
+// Broadcast real-time sync to any open Live Storefront tabs
+const liveSyncChannel = "BroadcastChannel" in window ? new BroadcastChannel("dc_live_sync") : null;
+function notifyLiveStorefront(target = "all") {
+  try {
+    if (liveSyncChannel) {
+      liveSyncChannel.postMessage({ type: "sync", target, ts: Date.now() });
+    }
+    localStorage.setItem("dc_live_sync_ping", `${target}:${Date.now()}`);
+    const pill = document.getElementById("admin-sync-pill");
+    const text = document.getElementById("admin-sync-text");
+    if (pill && text) {
+      pill.classList.add("is-syncing");
+      text.textContent = "Synced to Live ✓";
+      setTimeout(() => {
+        pill.classList.remove("is-syncing");
+        text.textContent = "Live Sync Ready";
+      }, 2200);
+    }
+  } catch (e) {}
 }
 
 // ---------------------------------------------------------------------------
@@ -242,7 +274,15 @@ tabBtns.forEach(btn => {
 // Data Loading & Management
 // ---------------------------------------------------------------------------
 async function loadAllData() {
-  await Promise.allSettled([loadBrands(), loadCertificates(), loadProducts(), loadOnDemand()]);
+  await Promise.allSettled([
+    loadBrands(),
+    loadCertificates(),
+    loadProducts(),
+    loadOnDemand(),
+    loadOnOrderCatalog(),
+    loadStorefrontSettings(),
+    loadActivity()
+  ]);
   updateAdminKPIs();
 }
 
@@ -265,7 +305,7 @@ async function loadOnDemand(preserveScroll = true) {
     }
   } catch (err) {
     console.error("loadOnDemand error:", err);
-    if (tbody) tbody.innerHTML = `<tr><td colspan="9" class="text-danger py-4">Error loading inquiries: ${err.message}</td></tr>`;
+    if (tbody) tbody.innerHTML = `<tr><td colspan="9" class="text-danger py-4">Error loading inquiries: ${escapeHTML(err.message)}</td></tr>`;
   }
 }
 
@@ -554,7 +594,7 @@ async function loadProducts(preserveScroll = true) {
   } catch (err) {
     console.error("loadProducts error:", err);
     if (tbody) {
-      tbody.innerHTML = `<tr><td colspan="8" class="text-danger py-4">Error loading products: ${err.message}. <button type="button" class="btn-action edit" style="margin-left: 10px;" onclick="window.adminApp.loadProducts()">Retry</button></td></tr>`;
+      tbody.innerHTML = `<tr><td colspan="8" class="text-danger py-4">Error loading products: ${escapeHTML(err.message)}. <button type="button" class="btn-action edit" style="margin-left: 10px;" onclick="window.adminApp.loadProducts()">Retry</button></td></tr>`;
     }
   }
 }
@@ -1653,3 +1693,294 @@ document.getElementById("brand-logo-file")?.addEventListener("change", (e) => {
 document.getElementById("cert-doc-file")?.addEventListener("change", (e) => {
   uploadToLocalLaptop(e.target, "cert-upload-status", "cert-doc");
 });
+
+// ===========================================================================
+// ON-DEMAND CATALOG MANAGEMENT (Admin <-> Live Homepage & /onorder.html)
+// ===========================================================================
+let onOrderCatalogList = [];
+
+async function loadOnOrderCatalog() {
+  const tbody = document.getElementById("onorder-catalog-tbody");
+  try {
+    const res = await authFetch("/api/admin/onorder/products");
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const data = await res.json();
+    onOrderCatalogList = Array.isArray(data.products) ? data.products : [];
+    const countEl = document.getElementById("count-onorder-catalog");
+    if (countEl) countEl.textContent = onOrderCatalogList.length;
+    renderOnOrderCatalog();
+  } catch (err) {
+    if (tbody) tbody.innerHTML = `<tr><td colspan="6" class="text-danger py-4">Error loading on-demand catalog: ${escapeHTML(err.message)}</td></tr>`;
+  }
+}
+
+function renderOnOrderCatalog() {
+  const tbody = document.getElementById("onorder-catalog-tbody");
+  if (!tbody) return;
+  if (!onOrderCatalogList.length) {
+    tbody.innerHTML = `<tr><td colspan="6" class="text-center py-4">No on-demand models found. Click "+ Add On-Demand Model" to add one.</td></tr>`;
+    return;
+  }
+
+  tbody.innerHTML = onOrderCatalogList.map(item => `
+    <tr>
+      <td>
+        <div class="prod-cell">
+          ${item.image_url ? `<img src="${escapeHTML(item.image_url)}" alt="${escapeHTML(item.name)}" class="table-thumb" loading="lazy">` : `<div class="table-thumb-empty">💻</div>`}
+          <div>
+            <strong>${escapeHTML(item.name)}</strong>
+            <div style="font-size: 0.78rem; color: var(--admin-muted); max-width: 280px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">${escapeHTML(item.specs)}</div>
+          </div>
+        </div>
+      </td>
+      <td>${escapeHTML(item.brand)}</td>
+      <td>${escapeHTML(item.category)}</td>
+      <td><span class="badge-stock-order">${escapeHTML(item.eta || "24-48 Hours")}</span></td>
+      <td>
+        <button type="button" class="badge-selling ${item.is_featured ? "badge-selling-bestseller" : "badge-selling-none"}" onclick="window.adminApp.toggleOnOrderFeatured(${item.id})">
+          ${item.is_featured ? "⭐ Featured on Home" : "Standard"}
+        </button>
+      </td>
+      <td>
+        <div class="action-btns">
+          <button type="button" class="btn-action edit" onclick="window.adminApp.openEditOnOrderProd(${item.id})">Edit</button>
+          <button type="button" class="btn-action delete" onclick="window.adminApp.deleteOnOrderProd(${item.id})">Delete</button>
+        </div>
+      </td>
+    </tr>
+  `).join("");
+}
+
+window.adminApp.openAddOnOrderProd = () => {
+  document.getElementById("modal-onorder-prod-title").textContent = "Add On-Demand Model";
+  document.getElementById("form-onorder-prod").reset();
+  document.getElementById("oo-id").value = "";
+  document.getElementById("oo-eta").value = "24-48 Hours";
+  document.getElementById("oo-order").value = "0";
+  document.getElementById("oo-featured").checked = true;
+  openModal("modal-onorder-prod");
+};
+
+window.adminApp.openEditOnOrderProd = (id) => {
+  const item = onOrderCatalogList.find(x => x.id === id);
+  if (!item) return;
+  document.getElementById("modal-onorder-prod-title").textContent = `Edit: ${item.name}`;
+  document.getElementById("oo-id").value = item.id;
+  document.getElementById("oo-name").value = item.name || "";
+  document.getElementById("oo-brand").value = item.brand || "";
+  document.getElementById("oo-category").value = item.category || "";
+  document.getElementById("oo-eta").value = item.eta || "24-48 Hours";
+  document.getElementById("oo-image").value = item.image_url || "";
+  document.getElementById("oo-specs").value = item.specs || "";
+  document.getElementById("oo-order").value = item.display_order || 0;
+  document.getElementById("oo-featured").checked = Boolean(item.is_featured);
+  openModal("modal-onorder-prod");
+};
+
+window.adminApp.toggleOnOrderFeatured = async (id) => {
+  try {
+    const res = await authFetch(`/api/onorder/products/${id}/toggle-featured`, { method: "PATCH" });
+    if (!res.ok) throw new Error("Failed to toggle featured state.");
+    await loadOnOrderCatalog();
+    showAlert("✓ Homepage featured status synced!", "success");
+  } catch (err) {
+    showAlert(err.message, "danger");
+  }
+};
+
+window.adminApp.deleteOnOrderProd = async (id) => {
+  if (!confirm("Delete this on-demand model?")) return;
+  try {
+    const res = await authFetch(`/api/onorder/products/${id}`, { method: "DELETE" });
+    if (!res.ok) throw new Error("Delete failed.");
+    await loadOnOrderCatalog();
+    showAlert("✓ On-demand model deleted.", "success");
+  } catch (err) {
+    showAlert(err.message, "danger");
+  }
+};
+
+document.getElementById("btn-add-onorder-prod")?.addEventListener("click", () => {
+  window.adminApp.openAddOnOrderProd();
+});
+
+document.getElementById("form-onorder-prod")?.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const id = document.getElementById("oo-id").value;
+  const payload = {
+    name: document.getElementById("oo-name").value.trim(),
+    brand: document.getElementById("oo-brand").value.trim(),
+    category: document.getElementById("oo-category").value.trim(),
+    eta: document.getElementById("oo-eta").value.trim() || "24-48 Hours",
+    image_url: document.getElementById("oo-image").value.trim(),
+    specs: document.getElementById("oo-specs").value.trim(),
+    display_order: parseInt(document.getElementById("oo-order").value, 10) || 0,
+    is_featured: document.getElementById("oo-featured").checked
+  };
+  if (!payload.name || !payload.brand || !payload.category || !payload.specs) {
+    showAlert("Please fill all required fields.", "danger");
+    return;
+  }
+  try {
+    const res = await authFetch(id ? `/api/onorder/products/${id}` : "/api/onorder/products", {
+      method: id ? "PUT" : "POST",
+      body: JSON.stringify(payload)
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.detail || "Save failed");
+    closeModal("modal-onorder-prod");
+    await loadOnOrderCatalog();
+    showAlert(`✓ "${payload.name}" saved & synced to live storefront!`, "success");
+  } catch (err) {
+    showAlert(err.message, "danger");
+  }
+});
+
+// ===========================================================================
+// LIVE STOREFRONT FACILITY SETTINGS
+// ===========================================================================
+async function loadStorefrontSettings() {
+  try {
+    const res = await fetch(`/api/settings?_t=${Date.now()}`);
+    if (!res.ok) return;
+    const data = await res.json();
+    const s = data.settings || {};
+    const setVal = (id, val) => { const el = document.getElementById(id); if (el && val !== undefined) el.value = val; };
+    const setChk = (id, val) => { const el = document.getElementById(id); if (el) el.checked = val !== "0"; };
+
+    setVal("set-store-status", s.store_status || "open");
+    setVal("set-store-hours", s.store_hours || "");
+    setVal("set-announcement", s.announcement_text || "");
+    setVal("set-hero-badge", s.hero_badge || "");
+    setVal("set-hero-title", s.hero_title || "");
+    setVal("set-hero-subtitle", s.hero_subtitle || "");
+    setVal("set-wa-primary", s.whatsapp_primary || "9927079209");
+    setVal("set-wa-secondary", s.whatsapp_secondary || "8218762210");
+    setVal("set-wa-tertiary", s.whatsapp_tertiary || "9837022521");
+    setChk("set-bajaj-enabled", s.bajaj_emi_enabled);
+    setChk("set-onorder-enabled", s.onorder_enabled);
+    setChk("set-services-enabled", s.services_enabled);
+  } catch (err) {
+    console.warn("Failed to load storefront settings:", err);
+  }
+}
+
+document.getElementById("form-storefront-settings")?.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const settings = {
+    store_status: document.getElementById("set-store-status")?.value || "open",
+    store_hours: document.getElementById("set-store-hours")?.value.trim() || "",
+    announcement_text: document.getElementById("set-announcement")?.value.trim() || "",
+    hero_badge: document.getElementById("set-hero-badge")?.value.trim() || "",
+    hero_title: document.getElementById("set-hero-title")?.value.trim() || "",
+    hero_subtitle: document.getElementById("set-hero-subtitle")?.value.trim() || "",
+    whatsapp_primary: document.getElementById("set-wa-primary")?.value.trim() || "9927079209",
+    whatsapp_secondary: document.getElementById("set-wa-secondary")?.value.trim() || "8218762210",
+    whatsapp_tertiary: document.getElementById("set-wa-tertiary")?.value.trim() || "9837022521",
+    bajaj_emi_enabled: document.getElementById("set-bajaj-enabled")?.checked ? "1" : "0",
+    onorder_enabled: document.getElementById("set-onorder-enabled")?.checked ? "1" : "0",
+    services_enabled: document.getElementById("set-services-enabled")?.checked ? "1" : "0"
+  };
+
+  try {
+    const res = await authFetch("/api/admin/settings", {
+      method: "PUT",
+      body: JSON.stringify({ settings })
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.detail || "Failed to update settings.");
+    showAlert("✓ Live storefront facilities updated & synced!", "success");
+  } catch (err) {
+    showAlert(err.message, "danger");
+  }
+});
+
+// ===========================================================================
+// USERS & LIVE ACTIVITY MONITORING
+// ===========================================================================
+async function loadActivity() {
+  const usersTbody = document.getElementById("activity-users-tbody");
+  const eventsTbody = document.getElementById("activity-events-tbody");
+  try {
+    const res = await authFetch("/api/admin/activity");
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const data = await res.json();
+
+    const active5m = data.active_users_5m ?? 0;
+    const visitorsToday = data.visitors_today ?? 0;
+    const viewsToday = data.page_views_today ?? 0;
+
+    const kpiActive = document.getElementById("kpi-active-users");
+    const tabCount = document.getElementById("count-active-users");
+    if (kpiActive) kpiActive.textContent = active5m;
+    if (tabCount) tabCount.textContent = active5m;
+
+    const el5m = document.getElementById("act-active-5m");
+    const elVis = document.getElementById("act-visitors-today");
+    const elViews = document.getElementById("act-views-today");
+    if (el5m) el5m.textContent = active5m;
+    if (elVis) elVis.textContent = visitorsToday;
+    if (elViews) elViews.textContent = viewsToday;
+
+    const users = Array.isArray(data.recent_users) ? data.recent_users : [];
+    if (usersTbody) {
+      if (!users.length) {
+        usersTbody.innerHTML = `<tr><td colspan="5" class="text-center py-4">No visitor sessions recorded yet.</td></tr>`;
+      } else {
+        usersTbody.innerHTML = users.map(u => `
+          <tr>
+            <td><code>${escapeHTML(u.client_id || "—")}</code></td>
+            <td>${escapeHTML(u.device_info || "Unknown")}</td>
+            <td><strong>${escapeHTML(u.last_page || "/")}</strong></td>
+            <td>${escapeHTML(u.hits)}</td>
+            <td style="font-size:0.8rem;color:var(--admin-muted);">${escapeHTML(u.last_seen || "")}</td>
+          </tr>
+        `).join("");
+      }
+    }
+
+    const events = Array.isArray(data.recent_activity) ? data.recent_activity : [];
+    if (eventsTbody) {
+      if (!events.length) {
+        eventsTbody.innerHTML = `<tr><td colspan="5" class="text-center py-4">No activity events recorded yet.</td></tr>`;
+      } else {
+        eventsTbody.innerHTML = events.map(ev => {
+          const isProd = ev.event_type === "product_view";
+          const badgeCls = isProd ? "badge-selling-bestseller" : "badge-stock-in";
+          return `
+            <tr>
+              <td><span class="badge-selling ${badgeCls}">${escapeHTML(ev.event_type)}</span></td>
+              <td>${escapeHTML(ev.page || "/")}</td>
+              <td style="max-width:200px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escapeHTML(ev.detail || "—")}</td>
+              <td><code>${escapeHTML(ev.client_id || "—")}</code></td>
+              <td style="font-size:0.8rem;color:var(--admin-muted);">${escapeHTML(ev.created_at || "")}</td>
+            </tr>
+          `;
+        }).join("");
+      }
+    }
+  } catch (err) {
+    if (usersTbody) usersTbody.innerHTML = `<tr><td colspan="5" class="text-danger py-4">Error loading activity: ${escapeHTML(err.message)}</td></tr>`;
+  }
+}
+
+window.adminApp.loadActivity = loadActivity;
+
+window.adminApp.clearActivity = async () => {
+  if (!confirm("Clear all recorded visitor activity logs?")) return;
+  try {
+    const res = await authFetch("/api/admin/activity", { method: "DELETE" });
+    if (!res.ok) throw new Error("Failed to clear activity log.");
+    await loadActivity();
+    showAlert("✓ Activity log cleared.", "success");
+  } catch (err) {
+    showAlert(err.message, "danger");
+  }
+};
+
+// Auto-refresh activity every 15s when signed in and viewing the Activity tab
+setInterval(() => {
+  if (currentUser && currentTab === "activity") {
+    loadActivity();
+  }
+}, 15000);

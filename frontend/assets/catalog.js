@@ -863,11 +863,25 @@ function openProductDetailsModal(product) {
   if (pdetailWaBtn3) pdetailWaBtn3.href = `https://wa.me/919837022521?text=${waEncoded}`;
   if (pdetailCallBtn) pdetailCallBtn.href = "tel:+919927079209";
 
-  // Share Product Link
+  // Interactive 0% Bajaj EMI Calculator & Quote Cart
+  const emiCalcMount = document.querySelector("#pdetail-emi-calc-mount");
+  if (emiCalcMount && window.dcQuoteCart) {
+    window.dcQuoteCart.renderEmiWidget(emiCalcMount, Number.isFinite(numericPrice) ? numericPrice : 0);
+  }
+  const addCartBtn = document.querySelector("#pdetail-add-cart-btn");
+  if (addCartBtn) {
+    addCartBtn.onclick = () => {
+      if (window.dcQuoteCart) {
+        window.dcQuoteCart.addItem(product);
+      }
+    };
+  }
+
+  // Share Product Link (uses OG-enabled /product/<id> URL)
   if (pdetailShareBtn) {
     pdetailShareBtn.onclick = async () => {
       const canonicalBase = (window.location.hostname.includes("trycloudflare.com") || window.location.hostname === "localhost" || window.location.hostname === "127.0.0.1") ? "https://deepcomputers.deepcomputers.workers.dev" : window.location.origin;
-      const shareUrl = `${canonicalBase}/catalog.html?product=${product.id}`;
+      const shareUrl = `${canonicalBase}/product/${product.id}`;
       if (navigator.share) {
         try {
           await navigator.share({

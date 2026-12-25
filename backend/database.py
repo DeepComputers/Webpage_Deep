@@ -157,3 +157,116 @@ def init_db():
                 "INSERT OR IGNORE INTO catalog_brand (name, summary, website_url, display_order, is_published) VALUES (?, ?, ?, ?, 1);",
                 starter_brands,
             )
+
+        # Storefront Settings Table (Admin <-> Live Page Facility Integration)
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS store_settings (
+                key VARCHAR(80) PRIMARY KEY,
+                value TEXT NOT NULL DEFAULT '',
+                updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            );
+        """)
+
+        default_settings = [
+            ("store_status", "open"),
+            ("store_hours", "Mon–Sun: 10 AM–8 PM (Fri: Closes 12 PM)"),
+            ("announcement_text", "100% Genuine Warranty · 0% Bajaj Finserv EMI · 30-Min Express Upgrade Lab"),
+            ("hero_badge", "AUTHORIZED PARTNER · SINCE 1999 · RAMNAGAR"),
+            ("hero_title", "Technology, Simplified."),
+            ("hero_subtitle", "Laptops, smart CCTV, audio & chip-level repairs backed by 25+ years of trusted local service."),
+            ("bajaj_emi_enabled", "1"),
+            ("onorder_enabled", "1"),
+            ("services_enabled", "1"),
+            ("whatsapp_primary", "9927079209"),
+            ("whatsapp_secondary", "8218762210"),
+            ("whatsapp_tertiary", "9837022521"),
+        ]
+        conn.executemany(
+            "INSERT OR IGNORE INTO store_settings (key, value) VALUES (?, ?);",
+            default_settings,
+        )
+
+        # Visitor & Activity Log Table (Admin Users & Activity Monitoring)
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS site_activity (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                event_type VARCHAR(40) NOT NULL DEFAULT 'page_view',
+                page VARCHAR(120) DEFAULT '/',
+                detail VARCHAR(240) DEFAULT '',
+                client_id VARCHAR(64) DEFAULT '',
+                device_info VARCHAR(120) DEFAULT '',
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            );
+        """)
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_activity_created ON site_activity(created_at DESC);")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_activity_client ON site_activity(client_id, created_at DESC);")
+
+        # Repair & Service Ticket Tracker Table
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS repair_ticket (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                ticket_code VARCHAR(24) UNIQUE NOT NULL,
+                customer_name VARCHAR(120) NOT NULL,
+                phone VARCHAR(20) NOT NULL,
+                device_type VARCHAR(60) NOT NULL DEFAULT 'Laptop',
+                device_model VARCHAR(160) DEFAULT '',
+                issue_description TEXT DEFAULT '',
+                diagnosis_notes TEXT DEFAULT '',
+                estimated_cost DECIMAL(10, 2) NULL,
+                status VARCHAR(30) DEFAULT 'Received',
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            );
+        """)
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_repair_code ON repair_ticket(ticket_code);")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_repair_phone ON repair_ticket(phone);")
+
+        # Admin Audit Log Table
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS admin_audit_log (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                actor_email VARCHAR(254) NOT NULL,
+                action VARCHAR(60) NOT NULL,
+                entity_type VARCHAR(40) NOT NULL,
+                entity_id VARCHAR(40) DEFAULT '',
+                summary VARCHAR(300) DEFAULT '',
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            );
+        """)
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_audit_created ON admin_audit_log(created_at DESC);")
+
+
+def cleanup_old_activity(retention_days: int = 60) -> int:
+    """Purges site_activity rows older than retention_days to prevent unbounded DB growth."""
+    if retention_days <= 0:
+        return 0
+    with get_db() as conn:
+        cur = conn.execute(
+            "DELETE FROM site_activity WHERE created_at < datetime('now', ?)",
+            (f"-{int(retention_days)} days",),
+        )
+        return cur.rowcount
+
+
+def record_audit_log(
+    actor_email: str,
+    action: str,
+    entity_type: str,
+    entity_id: str = "",
+    summary: str = "",
+) -> None:
+    """Records an admin mutation in admin_audit_log."""
+    with get_db() as conn:
+        conn.execute(
+            """
+            INSERT INTO admin_audit_log (actor_email, action, entity_type, entity_id, summary)
+            VALUES (?, ?, ?, ?, ?)
+            """,
+            (
+                (actor_email or "admin")[:254],
+                action[:60],
+                entity_type[:40],
+                str(entity_id)[:40],
+                (summary or "")[:300],
+            ),
+        )

@@ -343,14 +343,10 @@ async function initTrendingSection() {
 
   tabs.forEach(tab => {
     tab.addEventListener("click", () => {
-      tabs.forEach(t => {
-        t.classList.remove("is-active");
-        t.setAttribute("aria-selected", "false");
-      });
-      tab.classList.add("is-active");
-      tab.setAttribute("aria-selected", "true");
       const cat = tab.getAttribute("data-category") || "";
-      renderTrendingProducts(cat);
+      window.location.href = cat
+        ? `/catalog.html?category=${encodeURIComponent(cat)}`
+        : "/catalog.html";
     });
   });
 }
@@ -459,38 +455,57 @@ function renderTrendingProducts(categoryFilter) {
     const card = document.createElement("article");
     card.className = "trending-card";
 
-    // Whole card is clickable (Amazon-Style trending card)
+    const catalogUrl = `/catalog.html?product=${encodeURIComponent(prod.id)}${prod.category ? "&category=" + encodeURIComponent(prod.category) : ""}`;
+    const goToCatalog = () => {
+      window.location.href = catalogUrl;
+    };
+
+    // Whole card is clickable -> moves user directly to catalog section
+    card.style.cursor = "pointer";
     card.addEventListener("click", (e) => {
-      if (e.target.closest(".trending-btn-wa, .btn-product-quickview")) {
+      if (e.target.closest(".trending-btn-wa")) {
         return;
       }
-      openProductDetailsModal(prod);
+      goToCatalog();
     });
 
-    // Badge
+    // Badge (Respects Admin Selling Badge first)
     const badge = document.createElement("span");
     badge.className = "trending-badge";
+    const prodBadge = (prod.badge || "").toLowerCase();
     const brandName = (prod.brand || "").toLowerCase();
-    if (brandName.includes("finger")) {
+    if (prodBadge === "bestseller") {
+      badge.className += " trending-badge-bestseller";
+      badge.textContent = "🔥 BEST SELLER";
+    } else if (prodBadge === "hot_deal") {
+      badge.className += " trending-badge-bestseller";
+      badge.textContent = "⚡ HOT DEAL";
+    } else if (prodBadge === "featured") {
+      badge.className += " trending-badge-bestseller";
+      badge.textContent = "⭐ FEATURED";
+    } else if (prodBadge === "new_arrival") {
+      badge.className += " trending-badge-fingers";
+      badge.textContent = "🆕 NEW ARRIVAL";
+    } else if (brandName.includes("finger")) {
       badge.className += " trending-badge-fingers";
       badge.textContent = "⚡ FINGERS TECH";
     } else if (prod.price && prod.price >= 30000) {
       badge.className += " trending-badge-bestseller";
       badge.textContent = "★ 0% EMI READY";
-    } else if (prod.display_order && prod.display_order > 0) {
-      badge.className += " trending-badge-bestseller";
-      badge.textContent = "★ BESTSELLER";
     } else {
       badge.textContent = "GENUINE BRAND";
     }
     card.appendChild(badge);
 
-    // Image Wrap (Clickable Details)
+    // Image Wrap (Clickable -> Catalog)
     const imgWrap = document.createElement("div");
     imgWrap.className = "trending-img-wrap";
     imgWrap.style.cursor = "pointer";
-    imgWrap.setAttribute("title", `View details & specs for ${prod.name}`);
-    imgWrap.addEventListener("click", () => openProductDetailsModal(prod));
+    imgWrap.setAttribute("title", `View ${prod.name} in Catalog`);
+    imgWrap.addEventListener("click", (e) => {
+      e.stopPropagation();
+      goToCatalog();
+    });
     if (prod.image_url) {
       const img = document.createElement("img");
       img.className = "trending-img";
@@ -531,11 +546,29 @@ function renderTrendingProducts(categoryFilter) {
     title.className = "trending-title";
     title.textContent = prod.name;
     title.style.cursor = "pointer";
-    title.setAttribute("title", `View details & specs for ${prod.name}`);
-    title.addEventListener("click", () => openProductDetailsModal(prod));
+    title.setAttribute("title", `View ${prod.name} in Catalog`);
+    title.addEventListener("click", (e) => {
+      e.stopPropagation();
+      goToCatalog();
+    });
     body.appendChild(title);
 
-    // Price & EMI Wrap
+    // Stock Status Pill (Synced with Admin)
+    const stockPill = document.createElement("span");
+    const stockState = (prod.stock_status || "in_stock").toLowerCase();
+    if (stockState === "out_of_stock") {
+      stockPill.className = "trending-stock-pill is-out";
+      stockPill.textContent = "Out of Stock";
+    } else if (stockState === "on_order") {
+      stockPill.className = "trending-stock-pill is-order";
+      stockPill.textContent = "24–48h On Order";
+    } else {
+      stockPill.className = "trending-stock-pill is-in";
+      stockPill.textContent = "In Stock · Ready";
+    }
+    body.appendChild(stockPill);
+
+    // Price, MRP Discount & EMI Wrap
     const priceWrap = document.createElement("div");
     priceWrap.className = "trending-price-wrap";
 
@@ -544,6 +577,20 @@ function renderTrendingProducts(categoryFilter) {
     if (prod.price) {
       priceText.textContent = `₹${Number(prod.price).toLocaleString("en-IN")}`;
       priceWrap.appendChild(priceText);
+
+      if (prod.original_price && Number(prod.original_price) > Number(prod.price)) {
+        const mrpStrike = document.createElement("span");
+        mrpStrike.className = "trending-mrp-strike";
+        mrpStrike.textContent = `₹${Number(prod.original_price).toLocaleString("en-IN")}`;
+        priceWrap.appendChild(mrpStrike);
+
+        if (prod.discount_pct) {
+          const discTag = document.createElement("span");
+          discTag.className = "trending-discount-pill";
+          discTag.textContent = `${prod.discount_pct}% OFF`;
+          priceWrap.appendChild(discTag);
+        }
+      }
 
       if (prod.price >= 3000) {
         const emiTag = document.createElement("span");
@@ -558,15 +605,15 @@ function renderTrendingProducts(categoryFilter) {
     }
     body.appendChild(priceWrap);
 
-    // Amazon-Style View Details Button
+    // Direct Catalog Button
     const detailsBtn = document.createElement("button");
     detailsBtn.type = "button";
     detailsBtn.className = "btn-product-quickview";
-    detailsBtn.innerHTML = `<span>🔍</span> View Details &amp; Specs`;
-    detailsBtn.setAttribute("aria-label", `View details and specifications for ${prod.name}`);
+    detailsBtn.innerHTML = `<span>🔍</span> View in Catalog →`;
+    detailsBtn.setAttribute("aria-label", `View ${prod.name} in Catalog`);
     detailsBtn.addEventListener("click", (e) => {
       e.stopPropagation();
-      openProductDetailsModal(prod);
+      goToCatalog();
     });
     body.appendChild(detailsBtn);
 
@@ -880,6 +927,7 @@ function openProductDetailsModal(product) {
   // Open modal
   pdetailModal.hidden = false;
   document.body.style.overflow = "hidden";
+  trackVisitorEvent("product_view", product.name);
 
   // Android Back Button / History state
   if (!pdetailHistoryPushed) {
@@ -924,3 +972,265 @@ initHeroCarousel();
 initTrendingSection();
 initQuickSupportDrawer();
 initScrollReveal();
+
+// =========================================================================
+// LIVE ADMIN <-> STOREFRONT INTEGRATION (Settings, Stats, On-Demand, Sync)
+// =========================================================================
+async function loadStoreSettings() {
+  try {
+    const res = await fetch(`/api/settings?_t=${Date.now()}`);
+    if (!res.ok) return;
+    const data = await res.json();
+    const s = data.settings || {};
+
+    // Store status indicator
+    const statusDot = document.querySelector("#live-status-dot");
+    const statusLabel = document.querySelector("#live-status-label");
+    if (statusDot && statusLabel) {
+      statusDot.className = "live-dot";
+      if (s.store_status === "closed") {
+        statusDot.classList.add("is-closed");
+        statusLabel.textContent = "Store Closed";
+      } else if (s.store_status === "friday_half") {
+        statusDot.classList.add("is-half");
+        statusLabel.textContent = "Friday Half-Day";
+      } else {
+        statusLabel.textContent = "Store Open";
+      }
+    }
+
+    // Text updates
+    const annEl = document.querySelector("#live-announcement-text");
+    if (annEl && s.announcement_text) annEl.textContent = s.announcement_text;
+
+    const hoursEl = document.querySelector("#live-store-hours");
+    if (hoursEl && s.store_hours) hoursEl.textContent = s.store_hours;
+
+    const locHoursEl = document.querySelector("#location-hours-text");
+    if (locHoursEl && s.store_hours) locHoursEl.textContent = s.store_hours;
+
+    const heroBadge = document.querySelector("#hero-badge-text");
+    if (heroBadge && s.hero_badge) heroBadge.textContent = s.hero_badge;
+
+    const heroTitle = document.querySelector("#hero-title-text");
+    if (heroTitle && s.hero_title) heroTitle.textContent = s.hero_title;
+
+    const heroSub = document.querySelector("#hero-subtitle-text");
+    if (heroSub && s.hero_subtitle) heroSub.textContent = s.hero_subtitle;
+
+    // Facility visibility toggles
+    const bajajSection = document.querySelector("#bajaj-finance");
+    const bajajCard = document.querySelector("#facility-bajaj");
+    const navEmi = document.querySelector("#nav-emi-link");
+    const bajajVisible = s.bajaj_emi_enabled !== "0";
+    if (bajajSection) bajajSection.hidden = !bajajVisible;
+    if (bajajCard) bajajCard.hidden = !bajajVisible;
+    if (navEmi) navEmi.hidden = !bajajVisible;
+
+    const onorderSection = document.querySelector("#onorder-showcase");
+    const onorderCard = document.querySelector("#facility-onorder");
+    const onorderVisible = s.onorder_enabled !== "0";
+    if (onorderSection) onorderSection.hidden = !onorderVisible;
+    if (onorderCard) onorderCard.hidden = !onorderVisible;
+
+    const servicesCard = document.querySelector("#facility-services");
+    if (servicesCard) servicesCard.hidden = s.services_enabled === "0";
+
+    // WhatsApp primary number sync
+    if (s.whatsapp_primary) {
+      const wa = s.whatsapp_primary.replace(/\D/g, "");
+      const barWa = document.querySelector("#bar-wa-link");
+      const headerWa = document.querySelector("#header-wa-link");
+      if (barWa && wa) {
+        barWa.href = `https://wa.me/91${wa}?text=Hello%20Deep%20Computers%20Team`;
+        barWa.textContent = `💬 ${wa}`;
+      }
+      if (headerWa && wa) {
+        headerWa.href = `https://wa.me/91${wa}?text=Hello%20Deep%20Computers%20Team%2C%20I%20have%20an%20inquiry.`;
+      }
+    }
+  } catch (err) {
+    console.warn("Settings sync skipped:", err);
+  }
+}
+
+async function loadStoreStats() {
+  try {
+    const res = await fetch(`/api/stats?_t=${Date.now()}`);
+    if (!res.ok) return;
+    const stats = await res.json();
+    const totalEl = document.querySelector("#stat-total-products");
+    const onorderEl = document.querySelector("#stat-onorder-products");
+    const ctaEl = document.querySelector("#stat-catalog-cta");
+    if (totalEl && typeof stats.total_products === "number") {
+      totalEl.textContent = `${stats.total_products}+`;
+    }
+    if (ctaEl && typeof stats.total_products === "number") {
+      ctaEl.textContent = `${stats.total_products}+`;
+    }
+    if (onorderEl && typeof stats.onorder_products === "number") {
+      onorderEl.textContent = `${stats.onorder_products}+`;
+    }
+  } catch (err) {
+    console.warn("Stats sync skipped:", err);
+  }
+}
+
+async function loadHomeOnDemand() {
+  const grid = document.querySelector("#home-onorder-grid");
+  if (!grid) return;
+  try {
+    const res = await fetch(`/api/onorder/products?_t=${Date.now()}`);
+    if (!res.ok) throw new Error("Failed");
+    const data = await res.json();
+    const items = Array.isArray(data.products) ? data.products : [];
+    const featured = items.filter(i => i.is_featured).slice(0, 4);
+    const list = featured.length ? featured : items.slice(0, 4);
+
+    grid.replaceChildren();
+    if (!list.length) {
+      showMessage(grid, "No on-demand models listed right now.");
+      return;
+    }
+
+    list.forEach(item => {
+      const card = document.createElement("article");
+      card.className = "onorder-min-card";
+
+      const imgWrap = document.createElement("div");
+      imgWrap.className = "onorder-min-img-wrap";
+      if (item.image_url) {
+        const img = document.createElement("img");
+        img.src = item.image_url;
+        img.alt = item.name;
+        img.loading = "lazy";
+        imgWrap.appendChild(img);
+      } else {
+        imgWrap.textContent = "💻";
+      }
+
+      const badges = document.createElement("div");
+      badges.className = "onorder-min-badges";
+      const brandTag = document.createElement("span");
+      brandTag.className = "onorder-brand-tag";
+      brandTag.textContent = (item.brand || "AUTHORIZED").toUpperCase();
+      const etaTag = document.createElement("span");
+      etaTag.className = "onorder-eta-tag";
+      etaTag.textContent = `⏱️ ${item.eta || "24–48h"}`;
+      badges.append(brandTag, etaTag);
+      imgWrap.appendChild(badges);
+
+      const body = document.createElement("div");
+      body.className = "onorder-min-body";
+
+      const cat = document.createElement("span");
+      cat.className = "onorder-min-cat";
+      cat.textContent = item.category || "On-Demand Hardware";
+
+      const title = document.createElement("h3");
+      title.textContent = item.name;
+
+      const specs = document.createElement("p");
+      specs.className = "onorder-min-specs";
+      specs.textContent = item.specs || "";
+
+      const waLink = document.createElement("a");
+      waLink.className = "onorder-min-wa";
+      const msg = `Hello Deep Computers! I want to order on demand: ${item.name} (${item.brand}). Please share quotation.`;
+      waLink.href = `https://wa.me/919927079209?text=${encodeURIComponent(msg)}`;
+      waLink.target = "_blank";
+      waLink.rel = "noopener noreferrer";
+      waLink.textContent = "💬 Request Quote on WhatsApp";
+
+      body.append(cat, title, specs, waLink);
+      card.append(imgWrap, body);
+      grid.appendChild(card);
+    });
+  } catch (err) {
+    console.warn("On-demand home load error:", err);
+  }
+}
+
+async function refreshLiveStorefront(target = "all") {
+  if (target === "all" || target === "settings") await loadStoreSettings();
+  if (target === "all" || target === "stats" || target === "products" || target === "onorder") {
+    await loadStoreStats();
+  }
+  if (target === "all" || target === "products") {
+    try {
+      const res = await fetch(`/api/products?_t=${Date.now()}`);
+      if (res.ok) {
+        const data = await res.json();
+        allLoadedProducts = Array.isArray(data.products) ? data.products : [];
+        const activeTab = document.querySelector(".trending-tab-btn.is-active");
+        renderTrendingProducts(activeTab ? activeTab.getAttribute("data-category") || "" : "");
+      }
+    } catch (e) {}
+  }
+  if (target === "all" || target === "onorder") await loadHomeOnDemand();
+  if (target === "all" || target === "brands") {
+    loadCollection(`/api/brands?_t=${Date.now()}`, renderBrands, document.querySelector("#brands-grid"), "brands");
+  }
+  if (target === "all" || target === "certificates") {
+    loadCollection(`/api/certificates?_t=${Date.now()}`, renderCertificates, document.querySelector("#certificates-grid"), "certificates");
+  }
+}
+
+function initLiveSync() {
+  loadStoreSettings();
+  loadStoreStats();
+  loadHomeOnDemand();
+
+  if ("BroadcastChannel" in window) {
+    const channel = new BroadcastChannel("dc_live_sync");
+    channel.addEventListener("message", (event) => {
+      if (event.data && event.data.type === "sync") {
+        refreshLiveStorefront(event.data.target || "all");
+      }
+    });
+  }
+
+  window.addEventListener("storage", (e) => {
+    if (e.key === "dc_live_sync_ping") {
+      refreshLiveStorefront("all");
+    }
+  });
+
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible") {
+      refreshLiveStorefront("all");
+    }
+  });
+}
+
+function getVisitorSessionId() {
+  try {
+    let sid = sessionStorage.getItem("dc_visitor_sid");
+    if (!sid) {
+      sid = "u-" + Math.random().toString(36).slice(2, 10);
+      sessionStorage.setItem("dc_visitor_sid", sid);
+    }
+    return sid;
+  } catch (e) {
+    return "";
+  }
+}
+
+function trackVisitorEvent(eventType = "page_view", detail = "") {
+  try {
+    const payload = JSON.stringify({
+      event_type: eventType,
+      page: window.location.pathname || "/",
+      detail: detail || "",
+      session_id: getVisitorSessionId(),
+    });
+    if (navigator.sendBeacon) {
+      navigator.sendBeacon("/api/track", new Blob([payload], { type: "application/json" }));
+    } else {
+      fetch("/api/track", { method: "POST", headers: { "Content-Type": "application/json" }, body: payload, keepalive: true }).catch(() => {});
+    }
+  } catch (e) {}
+}
+
+initLiveSync();
+trackVisitorEvent("page_view", document.title || "Home");
