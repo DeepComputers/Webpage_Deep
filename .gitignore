@@ -16,6 +16,8 @@ env/
 .env
 .env.*
 !.env.example
+.dev.vars
+.dev.vars.*
 worker_config.json
 LIVE_SHOP_URL.txt
 
@@ -33,6 +35,9 @@ build/
 dist/
 coverage/
 node_modules/
+.cf/
+.cloudflare/
+.wrangler/
 .vercel/
 npm-debug.log*
 yarn-debug.log*

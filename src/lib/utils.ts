@@ -1,0 +1,213 @@
+export const CATEGORY_CHOICES = [
+  { value: "laptops", label: "Laptops & Desktops" },
+  { value: "cctv", label: "CCTV & Security" },
+  { value: "storage", label: "Storage" },
+  { value: "ram", label: "RAM" },
+  { value: "routers", label: "Routers & Wi-Fi" },
+  { value: "printers", label: "Printers" },
+  { value: "ink", label: "Ink & Toners" },
+  { value: "adapters", label: "Adapters & Chargers" },
+  { value: "speakers", label: "Speakers & Audio" },
+  { value: "accessories", label: "Accessories" },
+  { value: "cables", label: "Cables & Connectors" },
+  { value: "daily-use", label: "Daily Tech Essentials" },
+] as const;
+
+export const CATEGORY_LABELS: Record<string, string> = {
+  ...Object.fromEntries(CATEGORY_CHOICES.map((c) => [c.value, c.label])),
+  pendrives: "Storage",
+};
+
+export const ALLOWED_UPLOAD_EXTENSIONS = new Set([
+  ".jpg",
+  ".jpeg",
+  ".png",
+  ".webp",
+  ".gif",
+  ".pdf",
+]);
+
+export const MAX_UPLOAD_BYTES = 5 * 1024 * 1024; // 5 MB
+
+const MIME_MAP: Record<string, string> = {
+  ".jpg": "image/jpeg",
+  ".jpeg": "image/jpeg",
+  ".png": "image/png",
+  ".webp": "image/webp",
+  ".gif": "image/gif",
+  ".pdf": "application/pdf",
+  ".svg": "image/svg+xml",
+  ".ico": "image/x-icon",
+  ".json": "application/json",
+  ".js": "application/javascript; charset=utf-8",
+  ".css": "text/css; charset=utf-8",
+  ".html": "text/html; charset=utf-8",
+};
+
+export function inferContentType(pathOrExt: string): string {
+  const clean = (pathOrExt || "").split("?")[0].trim().toLowerCase();
+  const dotIdx = clean.lastIndexOf(".");
+  const ext = dotIdx >= 0 ? clean.slice(dotIdx) : clean.startsWith(".") ? clean : "";
+  return MIME_MAP[ext] || "application/octet-stream";
+}
+
+export function parsePositiveIntId(raw: string | undefined): number | null {
+  if (!raw || !/^\d+$/.test(raw)) return null;
+  const n = Number(raw);
+  return Number.isSafeInteger(n) && n > 0 ? n : null;
+}
+
+export async function readJsonObject(req: {
+  json: <T = unknown>() => Promise<T>;
+}): Promise<Record<string, unknown> | null> {
+  try {
+    const parsed = await req.json<unknown>();
+    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+      return null;
+    }
+    return parsed as Record<string, unknown>;
+  } catch {
+    return null;
+  }
+}
+
+export function parseOptionalNonNegInt(
+  val: unknown,
+  fallback = 0
+): { ok: true; value: number } | { ok: false } {
+  if (val === undefined || val === null || val === "") {
+    return { ok: true, value: fallback };
+  }
+  const n = typeof val === "number" ? val : typeof val === "string" ? Number(val.trim()) : NaN;
+  if (!Number.isSafeInteger(n) || n < 0) return { ok: false };
+  return { ok: true, value: n };
+}
+
+export function parseOptionalNullableFiniteNum(
+  val: unknown
+): { ok: true; value: number | null } | { ok: false } {
+  if (val === undefined || val === null || val === "") {
+    return { ok: true, value: null };
+  }
+  const n = typeof val === "number" ? val : typeof val === "string" ? Number(val.trim()) : NaN;
+  if (!Number.isFinite(n)) return { ok: false };
+  return { ok: true, value: n };
+}
+
+export function parseOptionalNullablePositiveInt(
+  val: unknown
+): { ok: true; value: number | null } | { ok: false } {
+  if (val === undefined || val === null || val === "") {
+    return { ok: true, value: null };
+  }
+  const n = typeof val === "number" ? val : typeof val === "string" ? Number(val.trim()) : NaN;
+  if (!Number.isSafeInteger(n) || n <= 0) return { ok: false };
+  return { ok: true, value: n };
+}
+
+export function normalizeImageUrl(url?: string | null): string {
+  if (!url) return "";
+  let clean = url.trim();
+  if (clean.startsWith("//")) {
+    clean = "https:" + clean;
+  }
+  const patterns = [
+    /\/file(?:\/u\/\d+)?\/d\/([a-zA-Z0-9_-]+)/i,
+    /[?&]id=([a-zA-Z0-9_-]+)/i,
+    /drive\.google\.com\/open\?id=([a-zA-Z0-9_-]+)/i,
+    /drive\.google\.com\/uc\?(?:.*&)?id=([a-zA-Z0-9_-]+)/i,
+    /docs\.google\.com\/file\/d\/([a-zA-Z0-9_-]+)/i,
+  ];
+  for (const p of patterns) {
+    const m = clean.match(p);
+    if (m && m[1]) {
+      return `https://drive.google.com/thumbnail?id=${m[1]}&sz=w1000`;
+    }
+  }
+  return clean;
+}
+
+export function summarizeDevice(ua: string): string {
+  const u = (ua || "").toLowerCase();
+  if (!u) return "Unknown Device";
+  const platform = ["android", "iphone", "ipad", "mobile"].some((k) => u.includes(k))
+    ? "Mobile"
+    : "Desktop";
+  let browser = "Browser";
+  if (u.includes("edg/")) browser = "Edge";
+  else if (u.includes("chrome/") && u.includes("safari/")) browser = "Chrome";
+  else if (u.includes("firefox/")) browser = "Firefox";
+  else if (u.includes("safari/")) browser = "Safari";
+  return `${platform} · ${browser}`;
+}
+
+export function normalizePhoneDigits(phone: string): string {
+  return (phone || "").replace(/\D/g, "");
+}
+
+export function escapeHtml(str: string): string {
+  return (str || "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+export function validateUploadBytes(ext: string, bytes: Uint8Array): string | null {
+  if (bytes.length === 0) return "Uploaded file is empty.";
+  if (bytes.length > MAX_UPLOAD_BYTES) {
+    return "File exceeds maximum allowed size of 5 MB.";
+  }
+  if (ext === ".webp") {
+    const riff = String.fromCharCode(...bytes.slice(0, 4));
+    const webp = String.fromCharCode(...bytes.slice(8, 12));
+    if (bytes.length < 12 || riff !== "RIFF" || webp !== "WEBP") {
+      return "Invalid WEBP file content.";
+    }
+    return null;
+  }
+  const sigs: Record<string, number[][]> = {
+    ".jpg": [[0xff, 0xd8, 0xff]],
+    ".jpeg": [[0xff, 0xd8, 0xff]],
+    ".png": [[0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]],
+    ".gif": [
+      [0x47, 0x49, 0x46, 0x38, 0x37, 0x61],
+      [0x47, 0x49, 0x46, 0x38, 0x39, 0x61],
+    ],
+    ".pdf": [[0x25, 0x50, 0x44, 0x46, 0x2d]],
+  };
+  const allowed = sigs[ext];
+  if (allowed) {
+    const matches = allowed.some((sig) =>
+      sig.every((b, idx) => bytes[idx] === b)
+    );
+    if (!matches) {
+      return `File content does not match ${ext} format.`;
+    }
+  }
+  return null;
+}
+
+export async function recordAuditLog(
+  db: D1Database,
+  actorEmail: string,
+  action: string,
+  entityType: string,
+  entityId = "",
+  summary = ""
+): Promise<void> {
+  await db
+    .prepare(
+      `INSERT INTO admin_audit_log (actor_email, action, entity_type, entity_id, summary)
+       VALUES (?, ?, ?, ?, ?)`
+    )
+    .bind(
+      (actorEmail || "admin").slice(0, 254),
+      action.slice(0, 60),
+      entityType.slice(0, 40),
+      String(entityId).slice(0, 40),
+      (summary || "").slice(0, 300)
+    )
+    .run();
+}

@@ -1,0 +1,26 @@
+{
+  "name": "deep-computers-platform",
+  "version": "3.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "cf dev -- --port 8787 --host 127.0.0.1",
+    "dev:local": "cf d1 migrations apply 00000000-0000-4000-8000-000000000001 --local && cf dev -- --port 8787 --host 127.0.0.1",
+    "db:migrate:local": "cf d1 migrations apply 00000000-0000-4000-8000-000000000001 --local",
+    "db:migrate:remote": "cf d1 migrations apply 1b6fa20d-b2cd-49c8-bbc5-515319e78c51",
+    "build": "cf build",
+    "deploy": "cf deploy",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "hono": "^4.7.0",
+    "pdf-lib": "^1.17.1"
+  },
+  "devDependencies": {
+    "@cloudflare/vite-plugin": "^2.2.3",
+    "@cloudflare/workers-types": "^4.20250410.0",
+    "cf": "latest",
+    "typescript": "^5.8.0",
+    "vite": "^8.4.6"
+  }
+}
