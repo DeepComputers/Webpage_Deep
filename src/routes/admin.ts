@@ -494,7 +494,11 @@ adminRoutes.get("/admin/products", requireAdmin, async (c) => {
 });
 
 function escapeCsvCell(val: unknown): string {
-  const s = val === null || val === undefined ? "" : String(val);
+  let s = val === null || val === undefined ? "" : String(val);
+  // Neutralize spreadsheet formula injection (=, +, -, @, tab, CR)
+  if (/^[=+\-@\t\r]/.test(s)) {
+    s = "'" + s;
+  }
   if (s.includes('"') || s.includes(",") || s.includes("\n") || s.includes("\r")) {
     return `"${s.replace(/"/g, '""')}"`;
   }

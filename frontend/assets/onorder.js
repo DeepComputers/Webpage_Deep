@@ -145,18 +145,32 @@ function renderProducts(products) {
     return;
   }
 
+  const esc = (s) => String(s || "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+  const safeImg = (u) => {
+    const clean = String(u || "").trim();
+    if (!clean) return "/assets/logo-square.png";
+    if (clean.startsWith("/") && !clean.startsWith("//")) return clean;
+    if (/^https?:\/\//i.test(clean)) return clean;
+    return "/assets/logo-square.png";
+  };
+
   grid.innerHTML = products.map(p => `
-    <article class="onorder-card" data-id="${p.id}">
+    <article class="onorder-card" data-id="${Number(p.id) || 0}">
       <div class="onorder-card-media">
-        <img src="${p.image_url}" alt="${p.name}" loading="lazy" onerror="this.onerror=null; this.src=getFallbackSVG('${p.brand}', '${p.category}');">
+        <img src="${esc(safeImg(p.image_url))}" alt="${esc(p.name)}" loading="lazy" data-brand="${esc(p.brand)}" data-cat="${esc(p.category)}" onerror="this.onerror=null; this.src=getFallbackSVG(this.dataset.brand, this.dataset.cat);">
         <div class="onorder-badge-row">
-          <span class="onorder-brand-tag">${p.brand} Authorized</span>
-          <span class="onorder-eta-tag">⏱️ ${p.eta || '24–48h on Demand'}</span>
+          <span class="onorder-brand-tag">${esc(p.brand)} Authorized</span>
+          <span class="onorder-eta-tag">⏱️ ${esc(p.eta || '24–48h on Demand')}</span>
         </div>
       </div>
       <div class="onorder-card-body">
-        <span class="onorder-cat-tag">${p.category}</span>
-        <h3 class="onorder-card-title">${p.name}</h3>
+        <span class="onorder-cat-tag">${esc(p.category)}</span>
+        <h3 class="onorder-card-title">${esc(p.name)}</h3>
         <div class="onorder-specs-list">${formatSpecs(p.specs)}</div>
         <div class="onorder-price-box">
           <span class="onorder-price-label">

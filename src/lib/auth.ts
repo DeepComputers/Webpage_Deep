@@ -152,7 +152,7 @@ export async function authenticateAdmin(
   }
 
   const token = authHeader.slice(7).trim();
-  if (!token) {
+  if (!token || token.length > 8192) {
     return { error: "Invalid authentication token.", status: 401 };
   }
 
@@ -179,13 +179,15 @@ export async function authenticateAdmin(
     );
 
     if (allowedSet.size > 0) {
-      if (!email || !allowedSet.has(email.toLowerCase())) {
-        if (payload.role !== "admin") {
-          return {
-            error: "Your account is not authorized for admin access.",
-            status: 403,
-          };
-        }
+      const emailVerified = payload.email_verified === true;
+      if (
+        (!email || !emailVerified || !allowedSet.has(email.toLowerCase())) &&
+        payload.role !== "admin"
+      ) {
+        return {
+          error: "Your account is not authorized for admin access.",
+          status: 403,
+        };
       }
     }
 

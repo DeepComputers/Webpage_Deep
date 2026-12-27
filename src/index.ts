@@ -15,6 +15,10 @@ app.use("*", async (c, next) => {
   c.header("X-Frame-Options", "SAMEORIGIN");
   c.header("Referrer-Policy", "strict-origin-when-cross-origin");
   c.header("Permissions-Policy", "camera=(), microphone=(), geolocation=()");
+  c.header("Cross-Origin-Opener-Policy", "same-origin-allow-popups");
+  if (c.req.url.startsWith("https://")) {
+    c.header("Strict-Transport-Security", "max-age=31536000; includeSubDomains");
+  }
 });
 
 // CORS for /api/*

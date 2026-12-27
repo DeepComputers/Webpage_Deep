@@ -170,11 +170,26 @@ export function parseOptionalNullablePositiveInt(
   return { ok: true, value: n };
 }
 
+export function isSafeHttpOrAssetUrl(url: string): boolean {
+  const clean = (url || "").trim();
+  if (!clean) return true;
+  if (clean.startsWith("/") && !clean.startsWith("//")) return true;
+  try {
+    const parsed = new URL(clean);
+    return parsed.protocol === "https:" || parsed.protocol === "http:";
+  } catch {
+    return false;
+  }
+}
+
 export function normalizeImageUrl(url?: string | null): string {
   if (!url) return "";
   let clean = url.trim();
   if (clean.startsWith("//")) {
     clean = "https:" + clean;
+  }
+  if (!isSafeHttpOrAssetUrl(clean)) {
+    return "";
   }
   const patterns = [
     /\/file(?:\/u\/\d+)?\/d\/([a-zA-Z0-9_-]+)/i,

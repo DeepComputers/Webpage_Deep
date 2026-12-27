@@ -12,6 +12,7 @@ import {
   matchEdgeCache,
   putEdgeCache,
 } from "../lib/cache";
+import { checkRateLimit, getClientIp } from "../lib/ratelimit";
 import { generateQuotePdfBytes, type QuoteCartItemInput, type QuotePdfInput } from "../lib/pdf";
 
 const TEXT_ENCODER = new TextEncoder();
@@ -196,6 +197,11 @@ publicRoutes.get("/onorder/products", async (c) => {
 });
 
 publicRoutes.post("/onorder", async (c) => {
+  const rl = checkRateLimit(`onorder:${getClientIp(c.req)}`, 12, 60_000);
+  if (!rl.allowed) {
+    c.header("Retry-After", String(rl.retryAfterSec));
+    return c.json({ detail: "Too many order requests. Please wait a minute and try again." }, 429);
+  }
   const body = await readJsonObject(c.req);
   if (!body) {
     return c.json({ detail: "Invalid JSON payload." }, 400);
@@ -324,6 +330,10 @@ publicRoutes.get("/settings", async (c) => {
 });
 
 publicRoutes.post("/track", async (c) => {
+  const rl = checkRateLimit(`track:${getClientIp(c.req)}`, 120, 60_000);
+  if (!rl.allowed) {
+    return c.json({ ok: true });
+  }
   const body = await readJsonObject(c.req);
   if (!body) {
     return c.json({ detail: "Invalid JSON payload." }, 400);
@@ -412,6 +422,11 @@ publicRoutes.get("/emi/calculate", (c) => {
 });
 
 publicRoutes.post("/quote/pdf", async (c) => {
+  const rl = checkRateLimit(`quote-pdf:${getClientIp(c.req)}`, 20, 60_000);
+  if (!rl.allowed) {
+    c.header("Retry-After", String(rl.retryAfterSec));
+    return c.json({ detail: "Too many quotation PDF requests. Please wait a minute." }, 429);
+  }
   const body = await readJsonObject(c.req);
   if (!body) {
     return c.json({ detail: "Invalid JSON payload." }, 400);

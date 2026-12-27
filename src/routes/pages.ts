@@ -1,6 +1,12 @@
 import { Hono } from "hono";
 import type { Env } from "../types";
-import { CATEGORY_LABELS, escapeHtml, inferContentType, parsePositiveIntId } from "../lib/utils";
+import {
+  CATEGORY_LABELS,
+  escapeHtml,
+  inferContentType,
+  isSafeHttpOrAssetUrl,
+  parsePositiveIntId,
+} from "../lib/utils";
 
 export const pageRoutes = new Hono<{ Bindings: Env }>();
 
@@ -174,7 +180,8 @@ pageRoutes.on(["GET", "HEAD"], "/product/:productId", async (c) => {
 
   const reqUrl = new URL(c.req.url);
   const baseUrl = `${reqUrl.protocol}//${reqUrl.host}`;
-  const imgRaw = String(row.image_url || "/assets/logo-square.png");
+  const candidateImg = String(row.image_url || "/assets/logo-square.png");
+  const imgRaw = isSafeHttpOrAssetUrl(candidateImg) ? candidateImg : "/assets/logo-square.png";
   const ogImg = imgRaw.startsWith("http")
     ? imgRaw
     : `${baseUrl}${imgRaw.startsWith("/") ? imgRaw : "/" + imgRaw}`;

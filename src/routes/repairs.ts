@@ -1,6 +1,7 @@
 import { Hono, type MiddlewareHandler } from "hono";
 import type { AdminUser, Env } from "../types";
 import { authenticateAdmin } from "../lib/auth";
+import { checkRateLimit, getClientIp } from "../lib/ratelimit";
 import {
   normalizePhoneDigits,
   parseOptionalNullableFiniteNum,
@@ -56,6 +57,11 @@ function buildRepairWaLink(ticket: Record<string, unknown>): string {
 }
 
 repairsRoutes.get("/repairs/lookup", async (c) => {
+  const rl = checkRateLimit(`repairs-lookup:${getClientIp(c.req)}`, 15, 60_000);
+  if (!rl.allowed) {
+    c.header("Retry-After", String(rl.retryAfterSec));
+    return c.json({ detail: "Too many lookup attempts. Please wait a minute and try again." }, 429);
+  }
   const ticketCode = (c.req.query("ticket_code") || "").trim().toUpperCase();
   const phone = (c.req.query("phone") || "").trim();
 
