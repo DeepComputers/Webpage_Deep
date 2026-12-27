@@ -44,8 +44,9 @@
     style.textContent = `
       .dc-cart-fab {
         position: fixed;
-        right: 20px;
-        bottom: 84px;
+        left: 24px;
+        right: auto;
+        bottom: 24px;
         z-index: 950;
         display: inline-flex;
         align-items: center;
@@ -207,8 +208,13 @@
         color: #fff;
         border-color: #d97706;
       }
-      @media (min-width: 769px) {
-        .dc-cart-fab { bottom: 24px; }
+      @media (max-width: 800px) {
+        .dc-cart-fab {
+          left: 14px;
+          bottom: calc(76px + env(safe-area-inset-bottom, 0px));
+          padding: 10px 14px;
+          font-size: 13px;
+        }
       }
     `;
     document.head.appendChild(style);
