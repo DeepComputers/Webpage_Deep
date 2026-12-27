@@ -3,8 +3,8 @@ import type { AdminUser, Env } from "../types";
 import { authenticateAdmin } from "../lib/auth";
 import {
   ALLOWED_UPLOAD_EXTENSIONS,
-  CATEGORY_LABELS,
   inferContentType,
+  mapProductRow,
   normalizeImageUrl,
   parseOptionalNonNegInt,
   parseOptionalNullableFiniteNum,
@@ -14,8 +14,24 @@ import {
   recordAuditLog,
   validateUploadBytes,
 } from "../lib/utils";
+import { PUBLIC_CACHE_KEYS, invalidateEdgeCache } from "../lib/cache";
 
 export const adminRoutes = new Hono<{ Bindings: Env; Variables: { adminUser: AdminUser } }>();
+
+const ALL_PUBLIC_CACHE_KEYS = Object.values(PUBLIC_CACHE_KEYS);
+
+// Invalidate edge cache on any successful admin mutation so public reads stay immediately consistent
+adminRoutes.use("*", async (c, next) => {
+  await next();
+  if (
+    c.res.ok &&
+    c.req.method !== "GET" &&
+    c.req.method !== "HEAD" &&
+    c.req.method !== "OPTIONS"
+  ) {
+    invalidateEdgeCache(c, ALL_PUBLIC_CACHE_KEYS);
+  }
+});
 
 // Scoped auth middleware attached explicitly to admin endpoints (never intercepts unmatched /api/*)
 const requireAdmin: MiddlewareHandler<{
@@ -184,35 +200,37 @@ adminRoutes.delete("/admin/onorder/:orderId", requireAdmin, async (c) => {
 // --- Admin Stats & Settings ---
 adminRoutes.get("/admin/stats", requireAdmin, async (c) => {
   c.header("Cache-Control", "no-cache, no-store, must-revalidate");
-  const [total, inStock, bestsellers, deals, inquiries, onorderProducts, openRepairs] =
-    await Promise.all([
-      c.env.DB.prepare("SELECT COUNT(*) AS cnt FROM catalog_product").first<{ cnt: number }>(),
-      c.env.DB.prepare(
-        "SELECT COUNT(*) AS cnt FROM catalog_product WHERE stock_status = 'in_stock' OR stock_status IS NULL OR stock_status = ''"
-      ).first<{ cnt: number }>(),
-      c.env.DB.prepare(
-        "SELECT COUNT(*) AS cnt FROM catalog_product WHERE badge = 'bestseller'"
-      ).first<{ cnt: number }>(),
-      c.env.DB.prepare(
-        "SELECT COUNT(*) AS cnt FROM catalog_product WHERE original_price IS NOT NULL AND original_price > price"
-      ).first<{ cnt: number }>(),
-      c.env.DB.prepare(
-        "SELECT COUNT(*) AS cnt FROM catalog_ondemand_order WHERE LOWER(status) = 'pending'"
-      ).first<{ cnt: number }>(),
-      c.env.DB.prepare("SELECT COUNT(*) AS cnt FROM catalog_ondemand_product").first<{ cnt: number }>(),
-      c.env.DB.prepare(
-        "SELECT COUNT(*) AS cnt FROM repair_ticket WHERE status NOT IN ('Delivered', 'Cancelled')"
-      ).first<{ cnt: number }>(),
-    ]);
+  const [prodRes, inqRes, onorderRes, repairRes] = await c.env.DB.batch([
+    c.env.DB.prepare(
+      `SELECT
+         COUNT(*) AS total_products,
+         COALESCE(SUM(CASE WHEN stock_status = 'in_stock' OR stock_status IS NULL OR stock_status = '' THEN 1 ELSE 0 END), 0) AS in_stock,
+         COALESCE(SUM(CASE WHEN badge = 'bestseller' THEN 1 ELSE 0 END), 0) AS bestsellers,
+         COALESCE(SUM(CASE WHEN original_price IS NOT NULL AND original_price > price THEN 1 ELSE 0 END), 0) AS deals
+       FROM catalog_product`
+    ),
+    c.env.DB.prepare(
+      "SELECT COUNT(*) AS cnt FROM catalog_ondemand_order WHERE LOWER(status) = 'pending'"
+    ),
+    c.env.DB.prepare("SELECT COUNT(*) AS cnt FROM catalog_ondemand_product"),
+    c.env.DB.prepare(
+      "SELECT COUNT(*) AS cnt FROM repair_ticket WHERE status NOT IN ('Delivered', 'Cancelled')"
+    ),
+  ]);
+
+  const prodRow = (prodRes.results?.[0] || {}) as Record<string, number>;
+  const inqRow = (inqRes.results?.[0] || {}) as { cnt?: number };
+  const onorderRow = (onorderRes.results?.[0] || {}) as { cnt?: number };
+  const repairRow = (repairRes.results?.[0] || {}) as { cnt?: number };
 
   return c.json({
-    total_products: total?.cnt ?? 0,
-    in_stock: inStock?.cnt ?? 0,
-    bestsellers: bestsellers?.cnt ?? 0,
-    deals: deals?.cnt ?? 0,
-    inquiries: inquiries?.cnt ?? 0,
-    onorder_products: onorderProducts?.cnt ?? 0,
-    open_repairs: openRepairs?.cnt ?? 0,
+    total_products: Number(prodRow.total_products ?? 0),
+    in_stock: Number(prodRow.in_stock ?? 0),
+    bestsellers: Number(prodRow.bestsellers ?? 0),
+    deals: Number(prodRow.deals ?? 0),
+    inquiries: Number(inqRow.cnt ?? 0),
+    onorder_products: Number(onorderRow.cnt ?? 0),
+    open_repairs: Number(repairRow.cnt ?? 0),
   });
 });
 
@@ -397,42 +415,49 @@ adminRoutes.patch("/onorder/products/:itemId/toggle-featured", requireAdmin, asy
 // --- Visitor Activity ---
 adminRoutes.get("/admin/activity", requireAdmin, async (c) => {
   c.header("Cache-Control", "no-cache, no-store, must-revalidate");
-  const [active5m, visitorsToday, viewsToday, recentUsers, recentEvents] = await Promise.all([
-    c.env.DB.prepare(
-      "SELECT COUNT(DISTINCT client_id) AS cnt FROM site_activity WHERE created_at >= datetime('now', '-5 minutes')"
-    ).first<{ cnt: number }>(),
-    c.env.DB.prepare(
-      "SELECT COUNT(DISTINCT client_id) AS cnt FROM site_activity WHERE date(created_at) = date('now')"
-    ).first<{ cnt: number }>(),
-    c.env.DB.prepare(
-      "SELECT COUNT(*) AS cnt FROM site_activity WHERE event_type = 'page_view' AND date(created_at) = date('now')"
-    ).first<{ cnt: number }>(),
+  const [summaryRes, recentUsersRes, recentEventsRes] = await c.env.DB.batch([
     c.env.DB.prepare(
       `SELECT
-         client_id,
-         MAX(device_info) AS device_info,
-         (SELECT page FROM site_activity s2 WHERE s2.client_id = s1.client_id ORDER BY id DESC LIMIT 1) AS last_page,
-         COUNT(*) AS hits,
-         MAX(created_at) AS last_seen
-       FROM site_activity s1
-       GROUP BY client_id
-       ORDER BY MAX(id) DESC
+         COUNT(DISTINCT CASE WHEN created_at >= datetime('now', '-5 minutes') THEN client_id END) AS active_users_5m,
+         COUNT(DISTINCT CASE WHEN created_at >= datetime('now', 'start of day') THEN client_id END) AS visitors_today,
+         COALESCE(SUM(CASE WHEN event_type = 'page_view' AND created_at >= datetime('now', 'start of day') THEN 1 ELSE 0 END), 0) AS page_views_today
+       FROM site_activity
+       WHERE created_at >= datetime('now', 'start of day')`
+    ),
+    c.env.DB.prepare(
+      `WITH ranked AS (
+         SELECT
+           client_id,
+           device_info,
+           page,
+           created_at,
+           id,
+           COUNT(*) OVER (PARTITION BY client_id) AS hits,
+           ROW_NUMBER() OVER (PARTITION BY client_id ORDER BY id DESC) AS rn
+         FROM site_activity
+       )
+       SELECT client_id, device_info, page AS last_page, hits, created_at AS last_seen
+       FROM ranked
+       WHERE rn = 1
+       ORDER BY id DESC
        LIMIT 25`
-    ).all(),
+    ),
     c.env.DB.prepare(
       `SELECT id, event_type, page, detail, client_id, device_info, created_at
        FROM site_activity
        ORDER BY id DESC
        LIMIT 40`
-    ).all(),
+    ),
   ]);
 
+  const summaryRow = (summaryRes.results?.[0] || {}) as Record<string, number>;
+
   return c.json({
-    active_users_5m: active5m?.cnt ?? 0,
-    visitors_today: visitorsToday?.cnt ?? 0,
-    page_views_today: viewsToday?.cnt ?? 0,
-    recent_users: recentUsers.results,
-    recent_activity: recentEvents.results,
+    active_users_5m: Number(summaryRow.active_users_5m ?? 0),
+    visitors_today: Number(summaryRow.visitors_today ?? 0),
+    page_views_today: Number(summaryRow.page_views_today ?? 0),
+    recent_users: recentUsersRes.results || [],
+    recent_activity: recentEventsRes.results || [],
   });
 });
 
@@ -463,46 +488,7 @@ adminRoutes.get("/admin/products", requireAdmin, async (c) => {
      ORDER BY p.id DESC`
   ).all<Record<string, unknown>>();
 
-  const products = results.map((row) => {
-    const catVal = String(row.category || "");
-    const subVal = String(row.subtype || "").trim();
-    const subLower = subVal.toLowerCase();
-    const priceVal = row.price !== null && row.price !== undefined ? Number(row.price) : null;
-    const origPriceVal =
-      row.original_price !== null && row.original_price !== undefined
-        ? Number(row.original_price)
-        : null;
-    let discountPct: number | null = null;
-    let savings: number | null = null;
-    if (origPriceVal && priceVal && origPriceVal > priceVal) {
-      discountPct = Math.round(((origPriceVal - priceVal) / origPriceVal) * 100);
-      savings = Math.round((origPriceVal - priceVal) * 100) / 100;
-    }
-    return {
-      id: row.id,
-      name: String(row.name || ""),
-      category: catVal,
-      category_label: CATEGORY_LABELS[catVal] || catVal.charAt(0).toUpperCase() + catVal.slice(1),
-      brand_id: row.brand_id,
-      brand: String(row.brand_name || ""),
-      description: String(row.description || ""),
-      image_url: String(row.image_url || ""),
-      price: priceVal,
-      original_price: origPriceVal,
-      discount_pct: discountPct,
-      savings,
-      stock_status: String(row.stock_status || "in_stock"),
-      badge: String(row.badge || ""),
-      warranty: String(row.warranty || ""),
-      product_url: String(row.product_url || ""),
-      display_order: Number(row.display_order || 0),
-      is_published: Boolean(row.is_published),
-      subtype: subVal,
-      is_usb: subLower.includes("usb"),
-      is_wireless: subLower.includes("wireless"),
-      is_combo: subLower.includes("combo"),
-    };
-  });
+  const products = results.map((row) => mapProductRow(row, true));
 
   return c.json({ products });
 });

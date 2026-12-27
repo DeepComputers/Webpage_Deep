@@ -1,7 +1,20 @@
 import { Hono } from "hono";
 import type { Env } from "../types";
-import { CATEGORY_CHOICES, CATEGORY_LABELS, readJsonObject, summarizeDevice } from "../lib/utils";
+import {
+  CATEGORY_CHOICES,
+  mapProductRow,
+  readJsonObject,
+  summarizeDevice,
+} from "../lib/utils";
+import {
+  PUBLIC_CACHE_KEYS,
+  invalidateEdgeCache,
+  matchEdgeCache,
+  putEdgeCache,
+} from "../lib/cache";
 import { generateQuotePdfBytes, type QuoteCartItemInput, type QuotePdfInput } from "../lib/pdf";
+
+const TEXT_ENCODER = new TextEncoder();
 
 export const publicRoutes = new Hono<{ Bindings: Env }>();
 
@@ -18,6 +31,11 @@ publicRoutes.on(["GET", "HEAD"], "/health", (c) => {
 });
 
 publicRoutes.get("/brands", async (c) => {
+  const cached = await matchEdgeCache(PUBLIC_CACHE_KEYS.BRANDS);
+  if (cached) {
+    cached.headers.set("Cache-Control", "no-cache, must-revalidate");
+    return cached;
+  }
   c.header("Cache-Control", "no-cache, must-revalidate");
   const { results } = await c.env.DB.prepare(
     `SELECT id, name, summary, website_url, logo_url, display_order
@@ -25,10 +43,15 @@ publicRoutes.get("/brands", async (c) => {
      WHERE is_published = 1
      ORDER BY name COLLATE NOCASE ASC`
   ).all();
-  return c.json({ brands: results });
+  return putEdgeCache(c, PUBLIC_CACHE_KEYS.BRANDS, c.json({ brands: results }), 120);
 });
 
 publicRoutes.get("/certificates", async (c) => {
+  const cached = await matchEdgeCache(PUBLIC_CACHE_KEYS.CERTIFICATES);
+  if (cached) {
+    cached.headers.set("Cache-Control", "no-cache, must-revalidate");
+    return cached;
+  }
   c.header("Cache-Control", "no-cache, must-revalidate");
   const { results } = await c.env.DB.prepare(
     `SELECT id, title, issuer, description, credential_id,
@@ -37,7 +60,7 @@ publicRoutes.get("/certificates", async (c) => {
      WHERE is_published = 1
      ORDER BY display_order ASC, title ASC`
   ).all();
-  return c.json({ certificates: results });
+  return putEdgeCache(c, PUBLIC_CACHE_KEYS.CERTIFICATES, c.json({ certificates: results }), 300);
 });
 
 publicRoutes.get("/products", async (c) => {
@@ -45,87 +68,67 @@ publicRoutes.get("/products", async (c) => {
   const cleanSearch = (c.req.query("search") || "").slice(0, 100).trim().toLowerCase();
   const cleanCat = (c.req.query("category") || "").trim().toLowerCase();
   const cleanSub = (c.req.query("subtype") || "").trim().toLowerCase();
+  const isUnfiltered = !cleanSearch && (!cleanCat || cleanCat === "all") && (!cleanSub || cleanSub === "all");
 
-  const { results } = await c.env.DB.prepare(
-    `SELECT p.id, p.name, p.category, p.brand_id, p.description,
+  if (isUnfiltered) {
+    const cached = await matchEdgeCache(PUBLIC_CACHE_KEYS.PRODUCTS);
+    if (cached) {
+      cached.headers.set("Cache-Control", "no-cache, must-revalidate");
+      return cached;
+    }
+  }
+
+  const whereClauses: string[] = ["p.is_published = 1"];
+  const binds: unknown[] = [];
+
+  if (cleanCat && cleanCat !== "all") {
+    if (cleanCat === "accessories" || cleanCat === "peripherals") {
+      whereClauses.push("LOWER(p.category) IN ('accessories', 'peripherals')");
+    } else if (cleanCat === "pendrives") {
+      whereClauses.push("LOWER(p.category) IN ('storage', 'pendrives')");
+    } else {
+      whereClauses.push("LOWER(p.category) = ?");
+      binds.push(cleanCat);
+    }
+  }
+
+  if (cleanSub && cleanSub !== "all") {
+    whereClauses.push("LOWER(COALESCE(p.subtype, '')) LIKE ?");
+    binds.push(`%${cleanSub}%`);
+  }
+
+  const sql = `SELECT p.id, p.name, p.category, p.brand_id, p.description,
             p.image_url, p.price, p.original_price, p.stock_status,
             p.badge, p.warranty, p.product_url, p.display_order,
             p.subtype, b.name AS brand_name
      FROM catalog_product p
      LEFT JOIN catalog_brand b ON p.brand_id = b.id
-     WHERE p.is_published = 1
-     ORDER BY p.id DESC`
-  ).all<Record<string, unknown>>();
+     WHERE ${whereClauses.join(" AND ")}
+     ORDER BY p.id DESC`;
 
-  let items = results.map((row) => {
-    const catVal = String(row.category || "");
-    const subVal = String(row.subtype || "").trim();
-    const subLower = subVal.toLowerCase();
-    const priceVal = row.price !== null && row.price !== undefined ? Number(row.price) : null;
-    const origPriceVal =
-      row.original_price !== null && row.original_price !== undefined
-        ? Number(row.original_price)
-        : null;
-    let discountPct: number | null = null;
-    let savings: number | null = null;
-    if (origPriceVal && priceVal && origPriceVal > priceVal) {
-      discountPct = Math.round(((origPriceVal - priceVal) / origPriceVal) * 100);
-      savings = Math.round((origPriceVal - priceVal) * 100) / 100;
-    }
-    return {
-      id: row.id,
-      name: String(row.name || ""),
-      category: catVal,
-      category_label: CATEGORY_LABELS[catVal] || catVal.charAt(0).toUpperCase() + catVal.slice(1),
-      brand: String(row.brand_name || ""),
-      brand_id: row.brand_id,
-      description: String(row.description || ""),
-      image_url: String(row.image_url || ""),
-      price: priceVal,
-      original_price: origPriceVal,
-      discount_pct: discountPct,
-      savings,
-      stock_status: String(row.stock_status || "in_stock"),
-      badge: String(row.badge || ""),
-      warranty: String(row.warranty || ""),
-      product_url: String(row.product_url || ""),
-      display_order: Number(row.display_order || 0),
-      subtype: subVal,
-      is_usb: subLower.includes("usb"),
-      is_wireless: subLower.includes("wireless"),
-      is_combo: subLower.includes("combo"),
-    };
-  });
+  const stmt = c.env.DB.prepare(sql);
+  const { results } = await (binds.length > 0 ? stmt.bind(...binds) : stmt).all<
+    Record<string, unknown>
+  >();
 
-  if (cleanCat && cleanCat !== "all") {
-    if (cleanCat === "accessories" || cleanCat === "peripherals") {
-      items = items.filter((p) => ["accessories", "peripherals"].includes(p.category.toLowerCase()));
-    } else if (cleanCat === "pendrives") {
-      items = items.filter((p) => ["storage", "pendrives"].includes(p.category.toLowerCase()));
-    } else {
-      items = items.filter((p) => p.category.toLowerCase() === cleanCat);
-    }
-  }
-
-  if (cleanSub && cleanSub !== "all") {
-    items = items.filter((p) => p.subtype.toLowerCase().includes(cleanSub));
-  }
+  let items = results.map((row) => mapProductRow(row, false));
 
   if (cleanSearch) {
     items = items.filter(
       (p) =>
-        p.name.toLowerCase().includes(cleanSearch) ||
-        p.description.toLowerCase().includes(cleanSearch) ||
-        p.brand.toLowerCase().includes(cleanSearch) ||
-        p.category.toLowerCase().includes(cleanSearch) ||
-        p.subtype.toLowerCase().includes(cleanSearch)
+        String(p.name).toLowerCase().includes(cleanSearch) ||
+        String(p.description).toLowerCase().includes(cleanSearch) ||
+        String(p.brand).toLowerCase().includes(cleanSearch) ||
+        String(p.category).toLowerCase().includes(cleanSearch) ||
+        String(p.subtype).toLowerCase().includes(cleanSearch)
     );
   }
 
-  return c.json({
+  const resp = c.json({
     products: items,
     categories: CATEGORY_CHOICES,
   });
+  return isUnfiltered ? putEdgeCache(c, PUBLIC_CACHE_KEYS.PRODUCTS, resp, 60) : resp;
 });
 
 publicRoutes.get("/onorder/products", async (c) => {
@@ -133,20 +136,40 @@ publicRoutes.get("/onorder/products", async (c) => {
   const cleanBrand = (c.req.query("brand") || "").trim().toLowerCase();
   const cleanCat = (c.req.query("category") || "").trim().toLowerCase();
   const cleanSearch = (c.req.query("search") || "").slice(0, 100).trim().toLowerCase();
+  const isUnfiltered =
+    (!cleanBrand || cleanBrand === "all") && (!cleanCat || cleanCat === "all") && !cleanSearch;
 
-  const { results } = await c.env.DB.prepare(
-    `SELECT id, name, brand, category, specs, eta, image_url, is_featured, display_order
-     FROM catalog_ondemand_product
-     ORDER BY display_order ASC, id ASC`
-  ).all<Record<string, unknown>>();
+  if (isUnfiltered) {
+    const cached = await matchEdgeCache(PUBLIC_CACHE_KEYS.ONORDER_PRODUCTS);
+    if (cached) {
+      cached.headers.set("Cache-Control", "no-cache, must-revalidate");
+      return cached;
+    }
+  }
 
-  let filtered = results;
+  const whereClauses: string[] = [];
+  const binds: unknown[] = [];
   if (cleanBrand && cleanBrand !== "all") {
-    filtered = filtered.filter((p) => String(p.brand || "").toLowerCase() === cleanBrand);
+    whereClauses.push("LOWER(brand) = ?");
+    binds.push(cleanBrand);
   }
   if (cleanCat && cleanCat !== "all") {
-    filtered = filtered.filter((p) => String(p.category || "").toLowerCase().includes(cleanCat));
+    whereClauses.push("LOWER(category) LIKE ?");
+    binds.push(`%${cleanCat}%`);
   }
+
+  const whereSql = whereClauses.length > 0 ? `WHERE ${whereClauses.join(" AND ")}` : "";
+  const stmt = c.env.DB.prepare(
+    `SELECT id, name, brand, category, specs, eta, image_url, is_featured, display_order
+     FROM catalog_ondemand_product
+     ${whereSql}
+     ORDER BY display_order ASC, id ASC`
+  );
+  const { results } = await (binds.length > 0 ? stmt.bind(...binds) : stmt).all<
+    Record<string, unknown>
+  >();
+
+  let filtered = results;
   if (cleanSearch) {
     filtered = filtered.filter(
       (p) =>
@@ -164,11 +187,12 @@ publicRoutes.get("/onorder/products", async (c) => {
     new Set(filtered.map((p) => String(p.category || "")).filter(Boolean))
   ).sort();
 
-  return c.json({
+  const resp = c.json({
     products: filtered,
     brands: allBrands,
     categories: allCategories,
   });
+  return isUnfiltered ? putEdgeCache(c, PUBLIC_CACHE_KEYS.ONORDER_PRODUCTS, resp, 120) : resp;
 });
 
 publicRoutes.post("/onorder", async (c) => {
@@ -218,6 +242,7 @@ publicRoutes.post("/onorder", async (c) => {
     .run();
 
   const orderId = res.meta.last_row_id;
+  invalidateEdgeCache(c, [PUBLIC_CACHE_KEYS.STATS]);
   const msg =
     `Hello Deep Computers Team! 🛍️\n` +
     `I would like to place an *On-Demand Order*:\n\n` +
@@ -242,35 +267,50 @@ publicRoutes.post("/onorder", async (c) => {
 });
 
 publicRoutes.get("/stats", async (c) => {
+  const cached = await matchEdgeCache(PUBLIC_CACHE_KEYS.STATS);
+  if (cached) {
+    cached.headers.set("Cache-Control", "no-cache, must-revalidate");
+    return cached;
+  }
   c.header("Cache-Control", "no-cache, must-revalidate");
-  const [total, inStock, bestsellers, deals, inquiries, onorderProducts] = await Promise.all([
-    c.env.DB.prepare("SELECT COUNT(*) AS cnt FROM catalog_product WHERE is_published = 1").first<{ cnt: number }>(),
+
+  const [prodRes, inqRes, onorderRes] = await c.env.DB.batch([
     c.env.DB.prepare(
-      "SELECT COUNT(*) AS cnt FROM catalog_product WHERE is_published = 1 AND (stock_status = 'in_stock' OR stock_status IS NULL OR stock_status = '')"
-    ).first<{ cnt: number }>(),
-    c.env.DB.prepare(
-      "SELECT COUNT(*) AS cnt FROM catalog_product WHERE is_published = 1 AND badge = 'bestseller'"
-    ).first<{ cnt: number }>(),
-    c.env.DB.prepare(
-      "SELECT COUNT(*) AS cnt FROM catalog_product WHERE is_published = 1 AND original_price IS NOT NULL AND original_price > price"
-    ).first<{ cnt: number }>(),
+      `SELECT
+         COUNT(*) AS total_products,
+         COALESCE(SUM(CASE WHEN stock_status = 'in_stock' OR stock_status IS NULL OR stock_status = '' THEN 1 ELSE 0 END), 0) AS in_stock,
+         COALESCE(SUM(CASE WHEN badge = 'bestseller' THEN 1 ELSE 0 END), 0) AS bestsellers,
+         COALESCE(SUM(CASE WHEN original_price IS NOT NULL AND original_price > price THEN 1 ELSE 0 END), 0) AS deals
+       FROM catalog_product
+       WHERE is_published = 1`
+    ),
     c.env.DB.prepare(
       "SELECT COUNT(*) AS cnt FROM catalog_ondemand_order WHERE LOWER(status) = 'pending'"
-    ).first<{ cnt: number }>(),
-    c.env.DB.prepare("SELECT COUNT(*) AS cnt FROM catalog_ondemand_product").first<{ cnt: number }>(),
+    ),
+    c.env.DB.prepare("SELECT COUNT(*) AS cnt FROM catalog_ondemand_product"),
   ]);
 
-  return c.json({
-    total_products: total?.cnt ?? 0,
-    in_stock: inStock?.cnt ?? 0,
-    bestsellers: bestsellers?.cnt ?? 0,
-    deals: deals?.cnt ?? 0,
-    inquiries: inquiries?.cnt ?? 0,
-    onorder_products: onorderProducts?.cnt ?? 0,
+  const prodRow = (prodRes.results?.[0] || {}) as Record<string, number>;
+  const inqRow = (inqRes.results?.[0] || {}) as { cnt?: number };
+  const onorderRow = (onorderRes.results?.[0] || {}) as { cnt?: number };
+
+  const resp = c.json({
+    total_products: Number(prodRow.total_products ?? 0),
+    in_stock: Number(prodRow.in_stock ?? 0),
+    bestsellers: Number(prodRow.bestsellers ?? 0),
+    deals: Number(prodRow.deals ?? 0),
+    inquiries: Number(inqRow.cnt ?? 0),
+    onorder_products: Number(onorderRow.cnt ?? 0),
   });
+  return putEdgeCache(c, PUBLIC_CACHE_KEYS.STATS, resp, 60);
 });
 
 publicRoutes.get("/settings", async (c) => {
+  const cached = await matchEdgeCache(PUBLIC_CACHE_KEYS.SETTINGS);
+  if (cached) {
+    cached.headers.set("Cache-Control", "no-cache, must-revalidate");
+    return cached;
+  }
   c.header("Cache-Control", "no-cache, must-revalidate");
   const { results } = await c.env.DB.prepare("SELECT key, value FROM store_settings").all<{
     key: string;
@@ -280,7 +320,7 @@ publicRoutes.get("/settings", async (c) => {
   for (const row of results) {
     settings[row.key] = row.value;
   }
-  return c.json({ settings });
+  return putEdgeCache(c, PUBLIC_CACHE_KEYS.SETTINGS, c.json({ settings }), 120);
 });
 
 publicRoutes.post("/track", async (c) => {
@@ -317,7 +357,7 @@ publicRoutes.post("/track", async (c) => {
   if (!cid) {
     const hashBuf = await crypto.subtle.digest(
       "SHA-256",
-      new TextEncoder().encode(`${rawIp}:${ua}`)
+      TEXT_ENCODER.encode(`${rawIp}:${ua}`)
     );
     const hex = Array.from(new Uint8Array(hashBuf))
       .map((b) => b.toString(16).padStart(2, "0"))

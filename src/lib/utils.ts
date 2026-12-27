@@ -57,11 +57,29 @@ export function parsePositiveIntId(raw: string | undefined): number | null {
   return Number.isSafeInteger(n) && n > 0 ? n : null;
 }
 
+const MAX_JSON_BODY_BYTES = 1024 * 1024; // 1 MB
+
 export async function readJsonObject(req: {
+  header?: (name: string) => string | undefined;
+  text?: () => Promise<string>;
   json: <T = unknown>() => Promise<T>;
 }): Promise<Record<string, unknown> | null> {
   try {
-    const parsed = await req.json<unknown>();
+    const lenHeader = req.header?.("content-length");
+    if (lenHeader) {
+      const len = Number(lenHeader);
+      if (Number.isFinite(len) && len > MAX_JSON_BODY_BYTES) {
+        return null;
+      }
+    }
+    let parsed: unknown;
+    if (typeof req.text === "function") {
+      const raw = await req.text();
+      if (raw.length > MAX_JSON_BODY_BYTES) return null;
+      parsed = JSON.parse(raw);
+    } else {
+      parsed = await req.json<unknown>();
+    }
     if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
       return null;
     }
@@ -69,6 +87,53 @@ export async function readJsonObject(req: {
   } catch {
     return null;
   }
+}
+
+export function mapProductRow(
+  row: Record<string, unknown>,
+  includePublished = false
+): Record<string, unknown> {
+  const catVal = String(row.category || "");
+  const subVal = String(row.subtype || "").trim();
+  const subLower = subVal.toLowerCase();
+  const priceVal = row.price !== null && row.price !== undefined ? Number(row.price) : null;
+  const origPriceVal =
+    row.original_price !== null && row.original_price !== undefined
+      ? Number(row.original_price)
+      : null;
+  let discountPct: number | null = null;
+  let savings: number | null = null;
+  if (origPriceVal && priceVal && origPriceVal > priceVal) {
+    discountPct = Math.round(((origPriceVal - priceVal) / origPriceVal) * 100);
+    savings = Math.round((origPriceVal - priceVal) * 100) / 100;
+  }
+  const mapped: Record<string, unknown> = {
+    id: row.id,
+    name: String(row.name || ""),
+    category: catVal,
+    category_label: CATEGORY_LABELS[catVal] || catVal.charAt(0).toUpperCase() + catVal.slice(1),
+    brand: String(row.brand_name || ""),
+    brand_id: row.brand_id,
+    description: String(row.description || ""),
+    image_url: String(row.image_url || ""),
+    price: priceVal,
+    original_price: origPriceVal,
+    discount_pct: discountPct,
+    savings,
+    stock_status: String(row.stock_status || "in_stock"),
+    badge: String(row.badge || ""),
+    warranty: String(row.warranty || ""),
+    product_url: String(row.product_url || ""),
+    display_order: Number(row.display_order || 0),
+    subtype: subVal,
+    is_usb: subLower.includes("usb"),
+    is_wireless: subLower.includes("wireless"),
+    is_combo: subLower.includes("combo"),
+  };
+  if (includePublished) {
+    mapped.is_published = Boolean(row.is_published);
+  }
+  return mapped;
 }
 
 export function parseOptionalNonNegInt(

@@ -13,6 +13,8 @@ app.use("*", async (c, next) => {
   await next();
   c.header("X-Content-Type-Options", "nosniff");
   c.header("X-Frame-Options", "SAMEORIGIN");
+  c.header("Referrer-Policy", "strict-origin-when-cross-origin");
+  c.header("Permissions-Policy", "camera=(), microphone=(), geolocation=()");
 });
 
 // CORS for /api/*
@@ -35,6 +37,7 @@ app.use("/api/*", async (c, next) => {
     origin: (origin) => (origin && allowed.includes(origin) ? origin : ""),
     allowMethods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
     allowHeaders: ["Authorization", "Content-Type", "X-Requested-With"],
+    maxAge: 86400,
     credentials: true,
   });
   return middleware(c, next);

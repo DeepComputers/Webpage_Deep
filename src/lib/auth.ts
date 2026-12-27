@@ -3,18 +3,21 @@ import type { AdminUser, Env } from "../types";
 const GOOGLE_JWKS_URL =
   "https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com";
 
+const TEXT_ENCODER = new TextEncoder();
+const TEXT_DECODER = new TextDecoder();
+
 interface JwkCache {
   expiresAt: number;
   keys: Record<string, JsonWebKey>;
+  cryptoKeys: Record<string, CryptoKey>;
 }
 
-let jwksCache: JwkCache = { expiresAt: 0, keys: {} };
+let jwksCache: JwkCache = { expiresAt: 0, keys: {}, cryptoKeys: {} };
 
 async function timingSafeStringEqual(a: string, b: string): Promise<boolean> {
-  const enc = new TextEncoder();
   const [hashA, hashB] = await Promise.all([
-    crypto.subtle.digest("SHA-256", enc.encode(a)),
-    crypto.subtle.digest("SHA-256", enc.encode(b)),
+    crypto.subtle.digest("SHA-256", TEXT_ENCODER.encode(a)),
+    crypto.subtle.digest("SHA-256", TEXT_ENCODER.encode(b)),
   ]);
   const bufA = new Uint8Array(hashA);
   const bufB = new Uint8Array(hashB);
@@ -34,13 +37,13 @@ function base64UrlToUint8Array(b64url: string): Uint8Array {
 
 function decodeBase64UrlJson<T>(b64url: string): T {
   const bytes = base64UrlToUint8Array(b64url);
-  return JSON.parse(new TextDecoder().decode(bytes)) as T;
+  return JSON.parse(TEXT_DECODER.decode(bytes)) as T;
 }
 
-async function fetchGoogleJwks(forceRefresh = false): Promise<Record<string, JsonWebKey>> {
+async function fetchGoogleJwks(forceRefresh = false): Promise<JwkCache> {
   const now = Date.now();
   if (!forceRefresh && jwksCache.expiresAt > now && Object.keys(jwksCache.keys).length > 0) {
-    return jwksCache.keys;
+    return jwksCache;
   }
 
   const resp = await fetch(GOOGLE_JWKS_URL, {
@@ -61,8 +64,32 @@ async function fetchGoogleJwks(forceRefresh = false): Promise<Record<string, Jso
       keyMap[jwk.kid] = jwk;
     }
   }
-  jwksCache = { expiresAt: now + maxAgeSec * 1000, keys: keyMap };
-  return keyMap;
+  jwksCache = { expiresAt: now + maxAgeSec * 1000, keys: keyMap, cryptoKeys: {} };
+  return jwksCache;
+}
+
+async function getVerifyKey(kid: string): Promise<CryptoKey> {
+  let cache = await fetchGoogleJwks(false);
+  if (cache.cryptoKeys[kid]) {
+    return cache.cryptoKeys[kid];
+  }
+  let jwk = cache.keys[kid];
+  if (!jwk) {
+    cache = await fetchGoogleJwks(true);
+    jwk = cache.keys[kid];
+    if (!jwk) {
+      throw new Error("Unknown signing key ID.");
+    }
+  }
+  const imported = await crypto.subtle.importKey(
+    "jwk",
+    jwk,
+    { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" },
+    false,
+    ["verify"]
+  );
+  cache.cryptoKeys[kid] = imported;
+  return imported;
 }
 
 async function verifyFirebaseJwt(token: string, projectId: string): Promise<Record<string, unknown>> {
@@ -77,25 +104,9 @@ async function verifyFirebaseJwt(token: string, projectId: string): Promise<Reco
     throw new Error("Invalid JWT header algorithm or key ID.");
   }
 
-  let keys = await fetchGoogleJwks(false);
-  let jwk = keys[header.kid];
-  if (!jwk) {
-    keys = await fetchGoogleJwks(true);
-    jwk = keys[header.kid];
-    if (!jwk) {
-      throw new Error("Unknown signing key ID.");
-    }
-  }
+  const cryptoKey = await getVerifyKey(header.kid);
 
-  const cryptoKey = await crypto.subtle.importKey(
-    "jwk",
-    jwk,
-    { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" },
-    false,
-    ["verify"]
-  );
-
-  const signedBytes = new TextEncoder().encode(`${headerB64}.${payloadB64}`);
+  const signedBytes = TEXT_ENCODER.encode(`${headerB64}.${payloadB64}`);
   const signatureBytes = base64UrlToUint8Array(sigB64);
   const valid = await crypto.subtle.verify(
     "RSASSA-PKCS1-v1_5",
