@@ -214,10 +214,14 @@ def init_db():
                 diagnosis_notes TEXT DEFAULT '',
                 estimated_cost DECIMAL(10, 2) NULL,
                 status VARCHAR(30) DEFAULT 'Received',
+                completed_stages TEXT DEFAULT '[]',
                 created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
                 updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
             );
         """)
+        repair_cols = [row[1] for row in conn.execute("PRAGMA table_info(repair_ticket);").fetchall()]
+        if "completed_stages" not in repair_cols:
+            conn.execute("ALTER TABLE repair_ticket ADD COLUMN completed_stages TEXT DEFAULT '[]';")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_repair_code ON repair_ticket(ticket_code);")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_repair_phone ON repair_ticket(phone);")
 

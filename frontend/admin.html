@@ -17,9 +17,9 @@
   <link rel="apple-touch-icon" href="/assets/logo-square.png">
   <link rel="icon" type="image/png" sizes="192x192" href="/assets/icon-192.png">
   <link rel="stylesheet" href="/assets/styles.css?v=29">
-  <link rel="stylesheet" href="/assets/admin.css?v=31">
+  <link rel="stylesheet" href="/assets/admin.css?v=33">
   <script type="module" src="/assets/admin.js?v=32" defer></script>
-  <script type="module" src="/assets/admin-extras.js?v=1" defer></script>
+  <script type="module" src="/assets/admin-extras.js?v=3" defer></script>
 </head>
 <body class="admin-body">
   <!-- Top Navigation -->
@@ -551,6 +551,18 @@
           <div>
             <label style="font-size:12px;font-weight:700;display:block;margin-bottom:4px;">Est. Cost (₹)</label>
             <input id="rep-cost" type="number" class="form-control" placeholder="1500">
+          </div>
+          <div style="grid-column:1 / -1;">
+            <label style="font-size:12px;font-weight:700;display:block;margin-bottom:6px;">Status (Select only stages that took place)</label>
+            <div id="rep-status-boxes" class="status-boxes-group">
+              <label class="status-box-option is-checked"><input type="checkbox" name="rep-status-stage" value="Received" checked> Received</label>
+              <label class="status-box-option"><input type="checkbox" name="rep-status-stage" value="Diagnosing"> Diagnosing</label>
+              <label class="status-box-option"><input type="checkbox" name="rep-status-stage" value="Waiting for Parts"> Waiting for Parts</label>
+              <label class="status-box-option"><input type="checkbox" name="rep-status-stage" value="In Repair"> In Repair</label>
+              <label class="status-box-option"><input type="checkbox" name="rep-status-stage" value="Ready for Pickup"> Ready for Pickup</label>
+              <label class="status-box-option"><input type="checkbox" name="rep-status-stage" value="Delivered"> Delivered</label>
+              <label class="status-box-option"><input type="checkbox" name="rep-status-stage" value="Cancelled"> Cancelled</label>
+            </div>
           </div>
           <button type="submit" class="button button-primary" style="height:40px;">+ Create Ticket</button>
         </form>

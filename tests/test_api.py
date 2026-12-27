@@ -160,6 +160,23 @@ class DeepComputersAPITests(unittest.TestCase):
         ok_lookup = self.client.get(f"/api/repairs/lookup?ticket_code={code}&phone=3210")
         self.assertEqual(ok_lookup.status_code, 200)
         self.assertEqual(ok_lookup.json()["ticket"]["status"], "Ready for Pickup")
+        self.assertEqual(
+            ok_lookup.json()["ticket"]["completed_stages"],
+            ["Received", "Ready for Pickup"],
+        )
+
+        # Updating with explicit completed_stages keeps only selected stages
+        boxes_res = self.client.patch(
+            f"/api/admin/repairs/{tid}",
+            headers=self.admin_headers,
+            json={"completed_stages": ["Received", "In Repair", "Delivered"]},
+        )
+        self.assertEqual(boxes_res.status_code, 200)
+        self.assertEqual(boxes_res.json()["ticket"]["status"], "Delivered")
+        self.assertEqual(
+            boxes_res.json()["ticket"]["completed_stages"],
+            ["Received", "In Repair", "Delivered"],
+        )
 
     def test_08_csv_export_import_and_audit_log(self):
         csv_body = "name,category,brand,price,stock_status\nKingston 16GB DDR4,ram,Kingston,2400,in_stock\n"

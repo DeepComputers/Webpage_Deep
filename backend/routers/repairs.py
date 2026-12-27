@@ -1,3 +1,4 @@
+import json
 import time
 import urllib.parse
 
@@ -21,6 +22,51 @@ VALID_REPAIR_STATUSES = [
     "Delivered",
     "Cancelled",
 ]
+
+
+def _parse_completed_stages(raw, fallback_status: str = "Received") -> list[str]:
+    items: list[str] = []
+    if isinstance(raw, list):
+        items = [str(x) for x in raw]
+    elif isinstance(raw, str) and raw.strip():
+        try:
+            parsed = json.loads(raw)
+            if isinstance(parsed, list):
+                items = [str(x) for x in parsed]
+        except Exception:
+            items = []
+    ordered = [s for s in VALID_REPAIR_STATUSES if s in items]
+    if not ordered and fallback_status in VALID_REPAIR_STATUSES:
+        return [fallback_status]
+    return ordered
+
+
+def _resolve_status_and_stages(
+    requested_status: str | None,
+    requested_stages: list[str] | None,
+    existing_stages: list[str] | None = None,
+) -> tuple[str, list[str]]:
+    if requested_stages is not None:
+        stages = [s for s in VALID_REPAIR_STATUSES if s in requested_stages]
+        if requested_status and requested_status in VALID_REPAIR_STATUSES:
+            status_val = requested_status
+            if status_val not in stages:
+                stages = [s for s in VALID_REPAIR_STATUSES if s in stages or s == status_val]
+        elif "Cancelled" in stages:
+            status_val = "Cancelled"
+        elif stages:
+            status_val = stages[-1]
+        else:
+            status_val = "Received"
+            stages = ["Received"]
+        return status_val, stages
+
+    status_val = requested_status if (requested_status in VALID_REPAIR_STATUSES) else "Received"
+    base = list(existing_stages or [])
+    if status_val not in base:
+        base.append(status_val)
+    stages = [s for s in VALID_REPAIR_STATUSES if s in base]
+    return status_val, stages
 
 
 def _build_repair_wa_link(ticket: dict) -> str:
@@ -59,7 +105,7 @@ async def lookup_repair_ticket(
                 """
                 SELECT ticket_code, customer_name, phone, device_type, device_model,
                        issue_description, diagnosis_notes, estimated_cost, status,
-                       created_at, updated_at
+                       completed_stages, created_at, updated_at
                 FROM repair_ticket
                 WHERE UPPER(ticket_code) = ?
                 """,
@@ -71,6 +117,7 @@ async def lookup_repair_ticket(
             if not (stored_digits.endswith(phone_digits) or phone_digits.endswith(stored_digits[-4:])):
                 return "mismatch"
             d = dict(row)
+            d["completed_stages"] = _parse_completed_stages(d.get("completed_stages"), d.get("status", "Received"))
             d["phone_masked"] = f"******{stored_digits[-4:]}" if len(stored_digits) >= 4 else "****"
             d.pop("phone", None)
             return d
@@ -93,7 +140,7 @@ async def admin_list_repairs(response: Response, admin_user: dict = Depends(get_
                 """
                 SELECT id, ticket_code, customer_name, phone, device_type, device_model,
                        issue_description, diagnosis_notes, estimated_cost, status,
-                       created_at, updated_at
+                       completed_stages, created_at, updated_at
                 FROM repair_ticket
                 ORDER BY id DESC
                 """
@@ -102,6 +149,7 @@ async def admin_list_repairs(response: Response, admin_user: dict = Depends(get_
             for r in rows:
                 d = dict(r)
                 d["estimated_cost"] = float(d["estimated_cost"]) if d["estimated_cost"] is not None else None
+                d["completed_stages"] = _parse_completed_stages(d.get("completed_stages"), d.get("status", "Received"))
                 d["whatsapp_url"] = _build_repair_wa_link(d)
                 items.append(d)
             return items
@@ -111,7 +159,11 @@ async def admin_list_repairs(response: Response, admin_user: dict = Depends(get_
 
 @router.post("/admin/repairs")
 async def admin_create_repair(payload: RepairTicketPayload, admin_user: dict = Depends(get_current_admin)):
-    status_val = payload.status if payload.status in VALID_REPAIR_STATUSES else "Received"
+    if payload.completed_stages is not None:
+        invalid = [s for s in payload.completed_stages if s not in VALID_REPAIR_STATUSES]
+        if invalid:
+            raise HTTPException(status_code=400, detail=f"Invalid status: {', '.join(invalid)}")
+    status_val, stages_list = _resolve_status_and_stages(payload.status, payload.completed_stages)
 
     def insert():
         with get_db() as conn:
@@ -122,8 +174,8 @@ async def admin_create_repair(payload: RepairTicketPayload, admin_user: dict = D
                 """
                 INSERT INTO repair_ticket (
                     ticket_code, customer_name, phone, device_type, device_model,
-                    issue_description, diagnosis_notes, estimated_cost, status
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    issue_description, diagnosis_notes, estimated_cost, status, completed_stages
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     code,
@@ -135,6 +187,7 @@ async def admin_create_repair(payload: RepairTicketPayload, admin_user: dict = D
                     (payload.diagnosis_notes or "").strip(),
                     payload.estimated_cost,
                     status_val,
+                    json.dumps(stages_list),
                 ),
             )
             return cur.lastrowid, code
@@ -157,25 +210,38 @@ async def admin_update_repair(
     payload: RepairTicketUpdatePayload,
     admin_user: dict = Depends(get_current_admin),
 ):
-    if payload.status not in VALID_REPAIR_STATUSES:
+    if payload.status is not None and payload.status not in VALID_REPAIR_STATUSES:
         raise HTTPException(status_code=400, detail=f"Invalid status. Allowed: {', '.join(VALID_REPAIR_STATUSES)}")
+    if payload.completed_stages is not None:
+        invalid = [s for s in payload.completed_stages if s not in VALID_REPAIR_STATUSES]
+        if invalid:
+            raise HTTPException(status_code=400, detail=f"Invalid status in completed_stages: {', '.join(invalid)}")
+    if payload.status is None and payload.completed_stages is None:
+        raise HTTPException(status_code=422, detail="Provide status or completed_stages.")
 
     def update():
         with get_db() as conn:
             row = conn.execute("SELECT * FROM repair_ticket WHERE id = ?", (ticket_id,)).fetchone()
             if not row:
                 return None
+            existing_stages = _parse_completed_stages(row["completed_stages"], row["status"])
+            status_val, stages_list = _resolve_status_and_stages(
+                payload.status,
+                payload.completed_stages,
+                existing_stages,
+            )
             new_notes = payload.diagnosis_notes if payload.diagnosis_notes is not None else row["diagnosis_notes"]
             new_cost = payload.estimated_cost if payload.estimated_cost is not None else row["estimated_cost"]
             conn.execute(
                 """
                 UPDATE repair_ticket
-                SET status = ?, diagnosis_notes = ?, estimated_cost = ?, updated_at = CURRENT_TIMESTAMP
+                SET status = ?, completed_stages = ?, diagnosis_notes = ?, estimated_cost = ?, updated_at = CURRENT_TIMESTAMP
                 WHERE id = ?
                 """,
-                (payload.status, new_notes, new_cost, ticket_id),
+                (status_val, json.dumps(stages_list), new_notes, new_cost, ticket_id),
             )
             updated = dict(conn.execute("SELECT * FROM repair_ticket WHERE id = ?", (ticket_id,)).fetchone())
+            updated["completed_stages"] = stages_list
             updated["whatsapp_url"] = _build_repair_wa_link(updated)
             return updated
 
@@ -188,9 +254,9 @@ async def admin_update_repair(
         "update_repair",
         "repair_ticket",
         str(ticket_id),
-        f"Updated {updated_ticket['ticket_code']} -> {payload.status}",
+        f"Updated {updated_ticket['ticket_code']} -> {updated_ticket['status']}",
     )
-    return {"success": True, "ticket": updated_ticket, "message": f"Ticket updated to {payload.status}."}
+    return {"success": True, "ticket": updated_ticket, "message": f"Ticket updated to {updated_ticket['status']}."}
 
 
 @router.delete("/admin/repairs/{ticket_id}")

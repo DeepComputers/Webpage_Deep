@@ -84,10 +84,12 @@ class RepairTicketPayload(BaseModel):
     diagnosis_notes: Optional[str] = Field(default="", max_length=1000)
     estimated_cost: Optional[float] = None
     status: Optional[str] = Field(default="Received", max_length=30)
+    completed_stages: Optional[list[str]] = None
 
 
 class RepairTicketUpdatePayload(BaseModel):
-    status: str = Field(..., min_length=2, max_length=30)
+    status: Optional[str] = Field(default=None, min_length=2, max_length=30)
+    completed_stages: Optional[list[str]] = None
     diagnosis_notes: Optional[str] = Field(default=None, max_length=1000)
     estimated_cost: Optional[float] = None
 

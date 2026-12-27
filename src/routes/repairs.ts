@@ -34,6 +34,57 @@ export const VALID_REPAIR_STATUSES = [
   "Cancelled",
 ];
 
+function parseCompletedStages(raw: unknown, fallbackStatus = "Received"): string[] {
+  let items: string[] = [];
+  if (Array.isArray(raw)) {
+    items = raw.map((x) => String(x));
+  } else if (typeof raw === "string" && raw.trim()) {
+    try {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) {
+        items = parsed.map((x) => String(x));
+      }
+    } catch {
+      items = [];
+    }
+  }
+  const ordered = VALID_REPAIR_STATUSES.filter((s) => items.includes(s));
+  if (ordered.length === 0 && VALID_REPAIR_STATUSES.includes(fallbackStatus)) {
+    return [fallbackStatus];
+  }
+  return ordered;
+}
+
+function resolveStatusAndStages(
+  requestedStatus: string | undefined,
+  requestedStages: string[] | undefined,
+  existingStages: string[] = []
+): { statusVal: string; stagesList: string[] } {
+  if (requestedStages !== undefined) {
+    let stagesList = VALID_REPAIR_STATUSES.filter((s) => requestedStages.includes(s));
+    let statusVal = "Received";
+    if (requestedStatus && VALID_REPAIR_STATUSES.includes(requestedStatus)) {
+      statusVal = requestedStatus;
+      if (!stagesList.includes(statusVal)) {
+        stagesList = VALID_REPAIR_STATUSES.filter((s) => stagesList.includes(s) || s === statusVal);
+      }
+    } else if (stagesList.includes("Cancelled")) {
+      statusVal = "Cancelled";
+    } else if (stagesList.length > 0) {
+      statusVal = stagesList[stagesList.length - 1];
+    } else {
+      stagesList = ["Received"];
+    }
+    return { statusVal, stagesList };
+  }
+
+  const statusVal =
+    requestedStatus && VALID_REPAIR_STATUSES.includes(requestedStatus) ? requestedStatus : "Received";
+  const merged = existingStages.includes(statusVal) ? existingStages : [...existingStages, statusVal];
+  const stagesList = VALID_REPAIR_STATUSES.filter((s) => merged.includes(s));
+  return { statusVal, stagesList };
+}
+
 function buildRepairWaLink(ticket: Record<string, unknown>): string {
   let digits = normalizePhoneDigits(String(ticket.phone || ""));
   if (digits.length === 10) {
@@ -79,7 +130,7 @@ repairsRoutes.get("/repairs/lookup", async (c) => {
   const row = await c.env.DB.prepare(
     `SELECT ticket_code, customer_name, phone, device_type, device_model,
             issue_description, diagnosis_notes, estimated_cost, status,
-            created_at, updated_at
+            completed_stages, created_at, updated_at
      FROM repair_ticket
      WHERE UPPER(ticket_code) = ?`
   )
@@ -99,9 +150,10 @@ repairsRoutes.get("/repairs/lookup", async (c) => {
   }
 
   const masked = storedDigits.length >= 4 ? `******${storedDigits.slice(-4)}` : "****";
+  const completedStages = parseCompletedStages(row.completed_stages, String(row.status || "Received"));
   const { phone: _removed, ...rest } = row;
   return c.json({
-    ticket: { ...rest, phone_masked: masked },
+    ticket: { ...rest, completed_stages: completedStages, phone_masked: masked },
     stages: VALID_REPAIR_STATUSES.slice(0, 6),
   });
 });
@@ -112,7 +164,7 @@ repairsRoutes.get("/admin/repairs", requireAdmin, async (c) => {
   const { results } = await c.env.DB.prepare(
     `SELECT id, ticket_code, customer_name, phone, device_type, device_model,
             issue_description, diagnosis_notes, estimated_cost, status,
-            created_at, updated_at
+            completed_stages, created_at, updated_at
      FROM repair_ticket
      ORDER BY id DESC`
   ).all<Record<string, unknown>>();
@@ -123,6 +175,7 @@ repairsRoutes.get("/admin/repairs", requireAdmin, async (c) => {
       r.estimated_cost !== null && r.estimated_cost !== undefined
         ? Number(r.estimated_cost)
         : null,
+    completed_stages: parseCompletedStages(r.completed_stages, String(r.status || "Received")),
     whatsapp_url: buildRepairWaLink(r),
   }));
 
@@ -165,9 +218,20 @@ repairsRoutes.post("/admin/repairs", requireAdmin, async (c) => {
     return c.json({ detail: "estimated_cost must be a non-negative number." }, 422);
   }
 
-  const rawStatus = typeof body.status === "string" ? body.status : "";
-  const statusVal =
-    rawStatus && VALID_REPAIR_STATUSES.includes(rawStatus) ? rawStatus : "Received";
+  let requestedStages: string[] | undefined;
+  if (body.completed_stages !== undefined && body.completed_stages !== null) {
+    if (!Array.isArray(body.completed_stages) || body.completed_stages.some((x) => typeof x !== "string")) {
+      return c.json({ detail: "completed_stages must be an array of status strings." }, 422);
+    }
+    const invalid = body.completed_stages.filter((s) => !VALID_REPAIR_STATUSES.includes(s));
+    if (invalid.length > 0) {
+      return c.json({ detail: `Invalid status in completed_stages: ${invalid.join(", ")}` }, 400);
+    }
+    requestedStages = body.completed_stages;
+  }
+
+  const rawStatus = typeof body.status === "string" ? body.status : undefined;
+  const { statusVal, stagesList } = resolveStatusAndStages(rawStatus, requestedStages);
   const deviceType =
     typeof body.device_type === "string" && body.device_type.trim()
       ? body.device_type.trim()
@@ -182,8 +246,8 @@ repairsRoutes.post("/admin/repairs", requireAdmin, async (c) => {
   const res = await c.env.DB.prepare(
     `INSERT INTO repair_ticket (
        ticket_code, customer_name, phone, device_type, device_model,
-       issue_description, diagnosis_notes, estimated_cost, status
-     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+       issue_description, diagnosis_notes, estimated_cost, status, completed_stages
+     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
   )
     .bind(
       code,
@@ -194,7 +258,8 @@ repairsRoutes.post("/admin/repairs", requireAdmin, async (c) => {
       typeof body.issue_description === "string" ? body.issue_description.trim() : "",
       typeof body.diagnosis_notes === "string" ? body.diagnosis_notes.trim() : "",
       estCost.value,
-      statusVal
+      statusVal,
+      JSON.stringify(stagesList)
     )
     .run();
 
@@ -228,15 +293,34 @@ repairsRoutes.patch("/admin/repairs/:ticketId", requireAdmin, async (c) => {
     return c.json({ detail: "Invalid JSON payload." }, 400);
   }
 
-  if (typeof body.status !== "string" || body.status.trim().length < 2 || body.status.trim().length > 30) {
-    return c.json({ detail: "Status is required." }, 422);
+  let requestedStatus: string | undefined;
+  if (body.status !== undefined && body.status !== null) {
+    if (typeof body.status !== "string" || body.status.trim().length < 2 || body.status.trim().length > 30) {
+      return c.json({ detail: "Status must be a valid string." }, 422);
+    }
+    requestedStatus = body.status.trim();
+    if (!VALID_REPAIR_STATUSES.includes(requestedStatus)) {
+      return c.json(
+        { detail: `Invalid status. Allowed: ${VALID_REPAIR_STATUSES.join(", ")}` },
+        400
+      );
+    }
   }
-  const statusVal = body.status.trim();
-  if (!VALID_REPAIR_STATUSES.includes(statusVal)) {
-    return c.json(
-      { detail: `Invalid status. Allowed: ${VALID_REPAIR_STATUSES.join(", ")}` },
-      400
-    );
+
+  let requestedStages: string[] | undefined;
+  if (body.completed_stages !== undefined && body.completed_stages !== null) {
+    if (!Array.isArray(body.completed_stages) || body.completed_stages.some((x) => typeof x !== "string")) {
+      return c.json({ detail: "completed_stages must be an array of status strings." }, 422);
+    }
+    const invalid = body.completed_stages.filter((s) => !VALID_REPAIR_STATUSES.includes(s));
+    if (invalid.length > 0) {
+      return c.json({ detail: `Invalid status in completed_stages: ${invalid.join(", ")}` }, 400);
+    }
+    requestedStages = body.completed_stages;
+  }
+
+  if (requestedStatus === undefined && requestedStages === undefined) {
+    return c.json({ detail: "Status or completed_stages is required." }, 422);
   }
 
   if (body.diagnosis_notes !== undefined && body.diagnosis_notes !== null) {
@@ -257,6 +341,13 @@ repairsRoutes.patch("/admin/repairs/:ticketId", requireAdmin, async (c) => {
     return c.json({ detail: "Repair ticket not found." }, 404);
   }
 
+  const existingStages = parseCompletedStages(row.completed_stages, String(row.status || "Received"));
+  const { statusVal, stagesList } = resolveStatusAndStages(
+    requestedStatus,
+    requestedStages,
+    existingStages
+  );
+
   const newNotes =
     typeof body.diagnosis_notes === "string"
       ? body.diagnosis_notes
@@ -265,10 +356,10 @@ repairsRoutes.patch("/admin/repairs/:ticketId", requireAdmin, async (c) => {
 
   await c.env.DB.prepare(
     `UPDATE repair_ticket
-     SET status = ?, diagnosis_notes = ?, estimated_cost = ?, updated_at = CURRENT_TIMESTAMP
+     SET status = ?, completed_stages = ?, diagnosis_notes = ?, estimated_cost = ?, updated_at = CURRENT_TIMESTAMP
      WHERE id = ?`
   )
-    .bind(statusVal, newNotes, newCost, ticketId)
+    .bind(statusVal, JSON.stringify(stagesList), newNotes, newCost, ticketId)
     .run();
 
   const updated = await c.env.DB.prepare("SELECT * FROM repair_ticket WHERE id = ?")
@@ -276,6 +367,7 @@ repairsRoutes.patch("/admin/repairs/:ticketId", requireAdmin, async (c) => {
     .first<Record<string, unknown>>();
 
   if (updated) {
+    updated.completed_stages = stagesList;
     updated.whatsapp_url = buildRepairWaLink(updated);
   }
 

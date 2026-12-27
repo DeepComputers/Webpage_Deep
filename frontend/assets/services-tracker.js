@@ -35,17 +35,22 @@
     top.append(title, badge);
     card.appendChild(top);
 
-    // Stage progress bar
-    const stageList = Array.isArray(stages) && stages.length ? stages : ["Received", "Diagnosing", "Waiting for Parts", "In Repair", "Ready for Pickup", "Delivered"];
-    const activeIdx = stageList.indexOf(ticket.status);
-    if (ticket.status !== "Cancelled") {
+    // Stage progress bar: show only the stages that actually took place
+    const completedStages = Array.isArray(ticket.completed_stages) && ticket.completed_stages.length
+      ? ticket.completed_stages
+      : (ticket.status ? [ticket.status] : []);
+    if (completedStages.length) {
       const bar = document.createElement("div");
-      bar.style.cssText = "display:grid;grid-template-columns:repeat(auto-fit,minmax(90px,1fr));gap:8px;margin:14px 0 18px;";
-      stageList.forEach((st, idx) => {
+      bar.style.cssText = "display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:8px;margin:14px 0 18px;";
+      completedStages.forEach((st) => {
         const step = document.createElement("div");
-        const done = activeIdx >= idx;
-        step.style.cssText = `padding:8px 10px;border-radius:8px;font-size:12px;font-weight:700;text-align:center;border:1px solid ${done ? "#0284c7" : "#e2e8f0"};background:${done ? "#e0f2fe" : "#f8fafc"};color:${done ? "#0369a1" : "#64748b"};`;
-        step.textContent = (done ? "✓ " : "") + st;
+        const isCancelled = st === "Cancelled";
+        const isDoneStage = st === "Ready for Pickup" || st === "Delivered";
+        const border = isCancelled ? "#ef4444" : (isDoneStage ? "#16a34a" : "#0284c7");
+        const bg = isCancelled ? "#fef2f2" : (isDoneStage ? "#dcfce7" : "#e0f2fe");
+        const color = isCancelled ? "#b91c1c" : (isDoneStage ? "#15803d" : "#0369a1");
+        step.style.cssText = `padding:8px 10px;border-radius:8px;font-size:12px;font-weight:700;text-align:center;border:1px solid ${border};background:${bg};color:${color};`;
+        step.textContent = (isCancelled ? "✕ " : "✓ ") + st;
         bar.appendChild(step);
       });
       card.appendChild(bar);

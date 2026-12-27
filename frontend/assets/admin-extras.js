@@ -15,6 +15,74 @@ function escapeText(v) {
   return String(v ?? "");
 }
 
+function statusBoxToneClass(st) {
+  if (st === "Cancelled") return "is-cancelled";
+  if (st === "Ready for Pickup" || st === "Delivered") return "is-done";
+  return "";
+}
+
+function syncStatusBoxVisuals(container) {
+  const labels = Array.from(container.querySelectorAll(".status-box-option"));
+  const checkedValues = labels
+    .filter((lbl) => lbl.querySelector('input[type="checkbox"]')?.checked)
+    .map((lbl) => lbl.querySelector('input[type="checkbox"]').value);
+  const runningStage =
+    checkedValues.includes("Cancelled")
+      ? "Cancelled"
+      : checkedValues.length
+      ? checkedValues[checkedValues.length - 1]
+      : "";
+
+  labels.forEach((lbl) => {
+    const cb = lbl.querySelector('input[type="checkbox"]');
+    const isChecked = Boolean(cb?.checked);
+    const isRunning = isChecked && cb.value === runningStage && cb.value !== "Delivered" && cb.value !== "Cancelled";
+    lbl.classList.toggle("is-checked", isChecked);
+    lbl.classList.toggle("is-running", isRunning);
+  });
+}
+
+function derivePrimaryStatus(statuses, selectedStages) {
+  if (selectedStages.includes("Cancelled")) return "Cancelled";
+  const ordered = statuses.filter((s) => selectedStages.includes(s));
+  return ordered.length ? ordered[ordered.length - 1] : "Received";
+}
+
+function buildStatusBoxes(statuses, selectedStages, onUpdate) {
+  const wrap = document.createElement("div");
+  wrap.className = "status-boxes-group";
+  wrap.style.minWidth = "250px";
+
+  const activeSet = new Set(Array.isArray(selectedStages) && selectedStages.length ? selectedStages : ["Received"]);
+
+  statuses.forEach((st) => {
+    const lbl = document.createElement("label");
+    const tone = statusBoxToneClass(st);
+    lbl.className = `status-box-option${tone ? " " + tone : ""}${activeSet.has(st) ? " is-checked" : ""}`;
+
+    const cb = document.createElement("input");
+    cb.type = "checkbox";
+    cb.value = st;
+    cb.checked = activeSet.has(st);
+
+    cb.addEventListener("change", async () => {
+      const checked = Array.from(wrap.querySelectorAll('input[type="checkbox"]:checked')).map((el) => el.value);
+      if (!checked.length) {
+        cb.checked = true;
+        return;
+      }
+      syncStatusBoxVisuals(wrap);
+      await onUpdate(checked, derivePrimaryStatus(statuses, checked));
+    });
+
+    lbl.append(cb, document.createTextNode(" " + st));
+    wrap.appendChild(lbl);
+  });
+
+  syncStatusBoxVisuals(wrap);
+  return wrap;
+}
+
 async function loadRepairs() {
   const tbody = document.getElementById("repairs-tbody");
   const countEl = document.getElementById("count-repairs");
@@ -71,23 +139,16 @@ async function loadRepairs() {
       tdCost.textContent = t.estimated_cost !== null && t.estimated_cost !== undefined ? `₹${Number(t.estimated_cost).toLocaleString("en-IN")}` : "—";
 
       const tdStatus = document.createElement("td");
-      const sel = document.createElement("select");
-      sel.className = "form-control select-control";
-      sel.style.minWidth = "150px";
-      statuses.forEach((st) => {
-        const opt = document.createElement("option");
-        opt.value = st;
-        opt.textContent = st;
-        if (st === t.status) opt.selected = true;
-        sel.appendChild(opt);
-      });
-      sel.addEventListener("change", async () => {
+      const currentStages = Array.isArray(t.completed_stages) && t.completed_stages.length
+        ? t.completed_stages
+        : [t.status || "Received"];
+      const boxes = buildStatusBoxes(statuses, currentStages, async (nextStages, nextStatus) => {
         try {
           const h = await authHeaders();
           const r = await fetch(`/api/admin/repairs/${t.id}`, {
             method: "PATCH",
             headers: { ...h, "Content-Type": "application/json" },
-            body: JSON.stringify({ status: sel.value }),
+            body: JSON.stringify({ status: nextStatus, completed_stages: nextStages }),
           });
           if (!r.ok) throw new Error("Update failed");
           await loadRepairs();
@@ -95,7 +156,7 @@ async function loadRepairs() {
           alert(err.message);
         }
       });
-      tdStatus.appendChild(sel);
+      tdStatus.appendChild(boxes);
 
       const tdAct = document.createElement("td");
       tdAct.style.cssText = "display:flex;gap:6px;flex-wrap:wrap;";
@@ -232,11 +293,32 @@ function setupCSV() {
 function setupRepairForm() {
   const form = document.getElementById("form-new-repair");
   if (!form) return;
+  const boxesWrap = document.getElementById("rep-status-boxes");
+  const defaultStatuses = ["Received", "Diagnosing", "Waiting for Parts", "In Repair", "Ready for Pickup", "Delivered", "Cancelled"];
+
+  if (boxesWrap) {
+    boxesWrap.querySelectorAll(".status-box-option").forEach((lbl) => {
+      const cb = lbl.querySelector('input[type="checkbox"]');
+      if (!cb) return;
+      const tone = statusBoxToneClass(cb.value);
+      if (tone) lbl.classList.add(tone);
+      cb.addEventListener("change", () => {
+        const checked = boxesWrap.querySelectorAll('input[type="checkbox"]:checked');
+        if (!checked.length) cb.checked = true;
+        syncStatusBoxVisuals(boxesWrap);
+      });
+    });
+  }
+
   form.addEventListener("submit", async (e) => {
     e.preventDefault();
     try {
       const headers = await authHeaders();
       const costRaw = document.getElementById("rep-cost")?.value;
+      const selectedStages = boxesWrap
+        ? Array.from(boxesWrap.querySelectorAll('input[type="checkbox"]:checked')).map((el) => el.value)
+        : ["Received"];
+      const completedStages = selectedStages.length ? selectedStages : ["Received"];
       const payload = {
         customer_name: document.getElementById("rep-cust-name").value.trim(),
         phone: document.getElementById("rep-cust-phone").value.trim(),
@@ -244,6 +326,8 @@ function setupRepairForm() {
         device_model: document.getElementById("rep-device-model").value.trim(),
         issue_description: document.getElementById("rep-issue").value.trim(),
         estimated_cost: costRaw ? Number(costRaw) : null,
+        status: derivePrimaryStatus(defaultStatuses, completedStages),
+        completed_stages: completedStages,
       };
       const res = await fetch("/api/admin/repairs", {
         method: "POST",
@@ -253,6 +337,12 @@ function setupRepairForm() {
       const data = await res.json();
       if (!res.ok) throw new Error(data.detail || "Could not create ticket");
       form.reset();
+      if (boxesWrap) {
+        boxesWrap.querySelectorAll('input[type="checkbox"]').forEach((cb) => {
+          cb.checked = cb.value === "Received";
+        });
+        syncStatusBoxVisuals(boxesWrap);
+      }
       alert(data.message || "Repair ticket created!");
       await loadRepairs();
     } catch (err) {

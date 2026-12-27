@@ -1095,3 +1095,77 @@ body.admin-body {
   font-weight: 700;
   color: #0f172a;
 }
+
+
+/* Repair Ticket Status Selection Boxes */
+.status-boxes-group {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.status-box-option {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 9px;
+  border: 1px solid var(--admin-border);
+  border-radius: 8px;
+  background: #f8fafc;
+  color: #475569;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  user-select: none;
+  transition: all 0.15s ease;
+}
+
+.status-box-option:hover {
+  border-color: #94a3b8;
+  background: #f1f5f9;
+}
+
+.status-box-option input[type="checkbox"] {
+  accent-color: var(--admin-primary);
+  width: 14px;
+  height: 14px;
+  cursor: pointer;
+  margin: 0;
+}
+
+.status-box-option.is-checked {
+  background: #e0f2fe;
+  border-color: #0284c7;
+  color: #0369a1;
+}
+
+.status-box-option.is-checked.is-running {
+  background: #fef3c7;
+  border-color: #d97706;
+  color: #92400e;
+  box-shadow: 0 0 0 2px rgba(217, 119, 6, 0.16);
+}
+
+.status-box-option.is-checked.is-running input[type="checkbox"] {
+  accent-color: #d97706;
+}
+
+.status-box-option.is-checked.is-done {
+  background: #dcfce7;
+  border-color: #16a34a;
+  color: #15803d;
+}
+
+.status-box-option.is-checked.is-done input[type="checkbox"] {
+  accent-color: #16a34a;
+}
+
+.status-box-option.is-checked.is-cancelled {
+  background: #fef2f2;
+  border-color: #ef4444;
+  color: #b91c1c;
+}
+
+.status-box-option.is-checked.is-cancelled input[type="checkbox"] {
+  accent-color: #ef4444;
+}

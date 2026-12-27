@@ -1,4 +1,4 @@
-const CACHE_NAME = "dc-store-v1";
+const CACHE_NAME = "dc-store-v3";
 const SHELL_ASSETS = [
   "/",
   "/catalog.html",
