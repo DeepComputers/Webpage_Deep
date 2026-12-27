@@ -29,8 +29,9 @@
     title.textContent = `${ticket.ticket_code} — ${ticket.device_type}${ticket.device_model ? " (" + ticket.device_model + ")" : ""}`;
 
     const badge = document.createElement("span");
+    const isCancelled = ticket.status === "Cancelled";
     const isReady = ticket.status === "Ready for Pickup" || ticket.status === "Delivered";
-    badge.style.cssText = `padding:5px 12px;border-radius:999px;font-size:12.5px;font-weight:800;background:${isReady ? "#dcfce7" : "#e0f2fe"};color:${isReady ? "#15803d" : "#0369a1"};`;
+    badge.style.cssText = `padding:5px 12px;border-radius:999px;font-size:12.5px;font-weight:800;background:${isCancelled ? "#fef2f2" : (isReady ? "#dcfce7" : "#e0f2fe")};color:${isCancelled ? "#b91c1c" : (isReady ? "#15803d" : "#0369a1")};`;
     badge.textContent = ticket.status;
     top.append(title, badge);
     card.appendChild(top);
@@ -41,19 +42,33 @@
       : (ticket.status ? [ticket.status] : []);
     if (completedStages.length) {
       const bar = document.createElement("div");
-      bar.style.cssText = "display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:8px;margin:14px 0 18px;";
+      bar.style.cssText = "display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:8px;margin:14px 0 16px;";
       completedStages.forEach((st) => {
         const step = document.createElement("div");
-        const isCancelled = st === "Cancelled";
+        const isStageCancelled = st === "Cancelled";
         const isDoneStage = st === "Ready for Pickup" || st === "Delivered";
-        const border = isCancelled ? "#ef4444" : (isDoneStage ? "#16a34a" : "#0284c7");
-        const bg = isCancelled ? "#fef2f2" : (isDoneStage ? "#dcfce7" : "#e0f2fe");
-        const color = isCancelled ? "#b91c1c" : (isDoneStage ? "#15803d" : "#0369a1");
+        const isCurrentStage = st === ticket.status && !isDoneStage && !isStageCancelled;
+        const border = isStageCancelled ? "#ef4444" : (isDoneStage ? "#16a34a" : (isCurrentStage ? "#d97706" : "#0284c7"));
+        const bg = isStageCancelled ? "#fef2f2" : (isDoneStage ? "#dcfce7" : (isCurrentStage ? "#fef3c7" : "#e0f2fe"));
+        const color = isStageCancelled ? "#b91c1c" : (isDoneStage ? "#15803d" : (isCurrentStage ? "#92400e" : "#0369a1"));
         step.style.cssText = `padding:8px 10px;border-radius:8px;font-size:12px;font-weight:700;text-align:center;border:1px solid ${border};background:${bg};color:${color};`;
-        step.textContent = (isCancelled ? "✕ " : "✓ ") + st;
+        step.textContent = (isStageCancelled ? "✕ " : "✓ ") + st;
         bar.appendChild(step);
       });
       card.appendChild(bar);
+    }
+
+    if (ticket.diagnosis_notes) {
+      const updateBox = document.createElement("div");
+      updateBox.style.cssText = "margin:0 0 14px;padding:12px 14px;border-radius:10px;background:#f8fafc;border:1px solid #cbd5e1;";
+      const updateLabel = document.createElement("div");
+      updateLabel.style.cssText = "font-size:11.5px;font-weight:800;text-transform:uppercase;letter-spacing:.05em;color:#0284c7;margin-bottom:4px;";
+      updateLabel.textContent = "What Happened / Repair Update";
+      const updateText = document.createElement("div");
+      updateText.style.cssText = "font-size:14px;font-weight:600;color:#0f172a;line-height:1.45;";
+      updateText.textContent = ticket.diagnosis_notes;
+      updateBox.append(updateLabel, updateText);
+      card.appendChild(updateBox);
     }
 
     const details = document.createElement("div");
@@ -70,7 +85,6 @@
     };
     addLine("Customer", `${ticket.customer_name} (${ticket.phone_masked || ""})`);
     addLine("Reported Issue", ticket.issue_description);
-    addLine("Technician Notes", ticket.diagnosis_notes);
     if (ticket.estimated_cost !== null && ticket.estimated_cost !== undefined) {
       addLine("Estimated Cost", `₹${Number(ticket.estimated_cost).toLocaleString("en-IN")}`);
     }

@@ -17,9 +17,9 @@
   <link rel="apple-touch-icon" href="/assets/logo-square.png">
   <link rel="icon" type="image/png" sizes="192x192" href="/assets/icon-192.png">
   <link rel="stylesheet" href="/assets/styles.css?v=29">
-  <link rel="stylesheet" href="/assets/admin.css?v=33">
+  <link rel="stylesheet" href="/assets/admin.css?v=34">
   <script type="module" src="/assets/admin.js?v=32" defer></script>
-  <script type="module" src="/assets/admin-extras.js?v=3" defer></script>
+  <script type="module" src="/assets/admin-extras.js?v=4" defer></script>
 </head>
 <body class="admin-body">
   <!-- Top Navigation -->
@@ -553,7 +553,11 @@
             <input id="rep-cost" type="number" class="form-control" placeholder="1500">
           </div>
           <div style="grid-column:1 / -1;">
-            <label style="font-size:12px;font-weight:700;display:block;margin-bottom:6px;">Status (Select only stages that took place)</label>
+            <label style="font-size:12px;font-weight:700;display:block;margin-bottom:4px;">What Happened / Repair Notes (Shown in Ticket Section)</label>
+            <input id="rep-notes" type="text" class="form-control" placeholder="e.g. Replaced display cable, cleaned fan &amp; tested">
+          </div>
+          <div style="grid-column:1 / -1;">
+            <label style="font-size:12px;font-weight:700;display:block;margin-bottom:6px;">Status (Select all stages that took place)</label>
             <div id="rep-status-boxes" class="status-boxes-group">
               <label class="status-box-option is-checked"><input type="checkbox" name="rep-status-stage" value="Received" checked> Received</label>
               <label class="status-box-option"><input type="checkbox" name="rep-status-stage" value="Diagnosing"> Diagnosing</label>

@@ -48,12 +48,36 @@ function derivePrimaryStatus(statuses, selectedStages) {
   return ordered.length ? ordered[ordered.length - 1] : "Received";
 }
 
-function buildStatusBoxes(statuses, selectedStages, onUpdate) {
+function buildStatusEditor(statuses, ticket, onSave) {
+  const editor = document.createElement("div");
+  editor.className = "repair-status-editor";
+
   const wrap = document.createElement("div");
   wrap.className = "status-boxes-group";
-  wrap.style.minWidth = "250px";
 
-  const activeSet = new Set(Array.isArray(selectedStages) && selectedStages.length ? selectedStages : ["Received"]);
+  const currentStages = Array.isArray(ticket.completed_stages) && ticket.completed_stages.length
+    ? ticket.completed_stages
+    : [ticket.status || "Received"];
+  const activeSet = new Set(currentStages);
+
+  const notesRow = document.createElement("div");
+  notesRow.className = "repair-notes-row";
+
+  const notesInput = document.createElement("input");
+  notesInput.type = "text";
+  notesInput.className = "repair-notes-input";
+  notesInput.placeholder = "What happened / repair notes...";
+  notesInput.value = ticket.diagnosis_notes || "";
+
+  const saveBtn = document.createElement("button");
+  saveBtn.type = "button";
+  saveBtn.className = "btn-save-repair";
+  saveBtn.textContent = "Save";
+
+  const markDirty = (dirty) => {
+    saveBtn.classList.toggle("is-dirty", dirty);
+    saveBtn.textContent = dirty ? "Save*" : "Save";
+  };
 
   statuses.forEach((st) => {
     const lbl = document.createElement("label");
@@ -65,22 +89,44 @@ function buildStatusBoxes(statuses, selectedStages, onUpdate) {
     cb.value = st;
     cb.checked = activeSet.has(st);
 
-    cb.addEventListener("change", async () => {
+    cb.addEventListener("change", () => {
       const checked = Array.from(wrap.querySelectorAll('input[type="checkbox"]:checked')).map((el) => el.value);
       if (!checked.length) {
         cb.checked = true;
         return;
       }
       syncStatusBoxVisuals(wrap);
-      await onUpdate(checked, derivePrimaryStatus(statuses, checked));
+      markDirty(true);
     });
 
-    lbl.append(cb, document.createTextNode(" " + st));
+    lbl.append(cb, document.createTextNode(st));
     wrap.appendChild(lbl);
   });
 
   syncStatusBoxVisuals(wrap);
-  return wrap;
+
+  notesInput.addEventListener("input", () => markDirty(true));
+
+  saveBtn.addEventListener("click", async () => {
+    const checked = Array.from(wrap.querySelectorAll('input[type="checkbox"]:checked')).map((el) => el.value);
+    const nextStages = checked.length ? checked : ["Received"];
+    const nextStatus = derivePrimaryStatus(statuses, nextStages);
+    saveBtn.disabled = true;
+    saveBtn.textContent = "Saving...";
+    try {
+      await onSave(nextStages, nextStatus, notesInput.value.trim());
+      markDirty(false);
+    } catch (err) {
+      alert(err.message || "Update failed");
+      markDirty(true);
+    } finally {
+      saveBtn.disabled = false;
+    }
+  });
+
+  notesRow.append(notesInput, saveBtn);
+  editor.append(wrap, notesRow);
+  return editor;
 }
 
 async function loadRepairs() {
@@ -139,24 +185,24 @@ async function loadRepairs() {
       tdCost.textContent = t.estimated_cost !== null && t.estimated_cost !== undefined ? `₹${Number(t.estimated_cost).toLocaleString("en-IN")}` : "—";
 
       const tdStatus = document.createElement("td");
-      const currentStages = Array.isArray(t.completed_stages) && t.completed_stages.length
-        ? t.completed_stages
-        : [t.status || "Received"];
-      const boxes = buildStatusBoxes(statuses, currentStages, async (nextStages, nextStatus) => {
-        try {
-          const h = await authHeaders();
-          const r = await fetch(`/api/admin/repairs/${t.id}`, {
-            method: "PATCH",
-            headers: { ...h, "Content-Type": "application/json" },
-            body: JSON.stringify({ status: nextStatus, completed_stages: nextStages }),
-          });
-          if (!r.ok) throw new Error("Update failed");
-          await loadRepairs();
-        } catch (err) {
-          alert(err.message);
+      const editor = buildStatusEditor(statuses, t, async (nextStages, nextStatus, nextNotes) => {
+        const h = await authHeaders();
+        const r = await fetch(`/api/admin/repairs/${t.id}`, {
+          method: "PATCH",
+          headers: { ...h, "Content-Type": "application/json" },
+          body: JSON.stringify({
+            status: nextStatus,
+            completed_stages: nextStages,
+            diagnosis_notes: nextNotes,
+          }),
+        });
+        if (!r.ok) {
+          const errData = await r.json().catch(() => ({}));
+          throw new Error(errData.detail || "Update failed");
         }
+        await loadRepairs();
       });
-      tdStatus.appendChild(boxes);
+      tdStatus.appendChild(editor);
 
       const tdAct = document.createElement("td");
       tdAct.style.cssText = "display:flex;gap:6px;flex-wrap:wrap;";
@@ -308,6 +354,7 @@ function setupRepairForm() {
         syncStatusBoxVisuals(boxesWrap);
       });
     });
+    syncStatusBoxVisuals(boxesWrap);
   }
 
   form.addEventListener("submit", async (e) => {
@@ -325,6 +372,7 @@ function setupRepairForm() {
         device_type: document.getElementById("rep-device-type").value,
         device_model: document.getElementById("rep-device-model").value.trim(),
         issue_description: document.getElementById("rep-issue").value.trim(),
+        diagnosis_notes: document.getElementById("rep-notes")?.value.trim() || "",
         estimated_cost: costRaw ? Number(costRaw) : null,
         status: derivePrimaryStatus(defaultStatuses, completedStages),
         completed_stages: completedStages,

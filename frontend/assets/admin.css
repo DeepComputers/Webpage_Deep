@@ -1097,7 +1097,14 @@ body.admin-body {
 }
 
 
-/* Repair Ticket Status Selection Boxes */
+/* Repair Ticket Status Selection Pills & Notes Editor */
+.repair-status-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 280px;
+}
+
 .status-boxes-group {
   display: flex;
   flex-wrap: wrap;
@@ -1105,12 +1112,13 @@ body.admin-body {
 }
 
 .status-box-option {
+  position: relative;
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  padding: 5px 9px;
+  padding: 5px 11px;
   border: 1px solid var(--admin-border);
-  border-radius: 8px;
+  border-radius: 999px;
   background: #f8fafc;
   color: #475569;
   font-size: 12px;
@@ -1126,11 +1134,21 @@ body.admin-body {
 }
 
 .status-box-option input[type="checkbox"] {
-  accent-color: var(--admin-primary);
-  width: 14px;
-  height: 14px;
-  cursor: pointer;
-  margin: 0;
+  position: absolute;
+  opacity: 0;
+  width: 0;
+  height: 0;
+  pointer-events: none;
+}
+
+.status-box-option.is-checked::before {
+  content: "✓";
+  font-weight: 800;
+  font-size: 11px;
+}
+
+.status-box-option.is-checked.is-cancelled::before {
+  content: "✕";
 }
 
 .status-box-option.is-checked {
@@ -1146,18 +1164,10 @@ body.admin-body {
   box-shadow: 0 0 0 2px rgba(217, 119, 6, 0.16);
 }
 
-.status-box-option.is-checked.is-running input[type="checkbox"] {
-  accent-color: #d97706;
-}
-
 .status-box-option.is-checked.is-done {
   background: #dcfce7;
   border-color: #16a34a;
   color: #15803d;
-}
-
-.status-box-option.is-checked.is-done input[type="checkbox"] {
-  accent-color: #16a34a;
 }
 
 .status-box-option.is-checked.is-cancelled {
@@ -1166,6 +1176,50 @@ body.admin-body {
   color: #b91c1c;
 }
 
-.status-box-option.is-checked.is-cancelled input[type="checkbox"] {
-  accent-color: #ef4444;
+.repair-notes-row {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+
+.repair-notes-input {
+  flex: 1;
+  min-width: 170px;
+  padding: 6px 10px;
+  border: 1px solid var(--admin-border);
+  border-radius: 8px;
+  font-size: 12.5px;
+  color: #0f172a;
+  background: #fff;
+}
+
+.repair-notes-input:focus {
+  outline: none;
+  border-color: #0284c7;
+  box-shadow: 0 0 0 2px rgba(2, 132, 199, 0.14);
+}
+
+.btn-save-repair {
+  padding: 6px 12px;
+  border: 1px solid #cbd5e1;
+  border-radius: 8px;
+  background: #f1f5f9;
+  color: #475569;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: all 0.15s ease;
+}
+
+.btn-save-repair.is-dirty {
+  background: #0284c7;
+  border-color: #0284c7;
+  color: #fff;
+  box-shadow: 0 2px 6px rgba(2, 132, 199, 0.25);
+}
+
+.btn-save-repair:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
 }
